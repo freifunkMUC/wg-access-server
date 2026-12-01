@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/coreos/go-iptables/iptables"
@@ -118,6 +119,11 @@ type ForwardingOptions struct {
 	// embedded DNS proxy answers, and a policy that cut it off would leave
 	// its members without name resolution.
 	ServerAddresses []string
+	// MTU is the MTU of the tunnel. The internet sizes its segments by the
+	// MSS a client advertises, and a client's MTU may exceed this one - so
+	// the clients' SYNs are rewritten to what the tunnel holds. Zero leaves
+	// the MSS alone.
+	MTU int
 	// Firewall is the backend that sets up the rules: FirewallIPTables,
 	// FirewallNftables or FirewallNone.
 	Firewall string
@@ -151,6 +157,7 @@ const (
 	forwardChain     = "WG_ACCESS_SERVER_FORWARD"
 	clientsChain     = "WG_ACCESS_SERVER_CLIENTS"
 	postroutingChain = "WG_ACCESS_SERVER_POSTROUTING"
+	mssChain         = "WG_ACCESS_SERVER_MSS"
 )
 
 // The firewall backends.
@@ -190,6 +197,12 @@ func ConfigureForwarding(options ForwardingOptions) error {
 	options, err := splitByFamily(options)
 	if err != nil {
 		return err
+	}
+
+	// An MTU the tunnel cannot carry is reported, not worked around in
+	// silence; the clamp still applies where it can.
+	for _, warning := range options.mtuWarnings() {
+		logrus.Warn(warning)
 	}
 
 	// Rules of the other backend from an earlier start would keep applying
@@ -240,6 +253,88 @@ func (options ForwardingOptions) families() []family {
 		}
 	}
 	return configured
+}
+
+const (
+	// The fixed headers of a segment: all RFC 6691 subtracts for an MSS.
+	// Options are the sender's business, not subtracted here.
+	tcpHeaderLen  = 20
+	ipv4HeaderLen = 20
+	ipv6HeaderLen = 40
+	// ipv6MinMTU is the smallest MTU of an IPv6 link unless the layer
+	// below fragments (RFC 8200, section 5), which a tunnel here does not.
+	ipv6MinMTU = 1280
+	// The largest MSS an ordinary packet of the family carries: the IPv4
+	// total length of 65535 counts both headers, the IPv6 payload length
+	// only the TCP one. 65535 in IPv6 would mean jumbograms (RFC 2675).
+	maxMSSv4 = 65495
+	maxMSSv6 = 65515
+)
+
+// MaxTunnelMTU is the largest MTU an ordinary IP packet allows. The kernel's
+// WireGuard interface takes any value at all - only the userspace one refuses
+// above it - so the configuration checks it itself.
+const MaxTunnelMTU = 65535
+
+// minimumMTU is the smallest MTU the family requires of a link, zero for
+// none. IPv4 has none: the 576 of RFC 1122 is what a path must carry, not a
+// floor for an interface, and a smaller tunnel merely works inefficiently.
+func (f family) minimumMTU() int {
+	if f.protocol == iptables.ProtocolIPv6 {
+		return ipv6MinMTU
+	}
+	return 0
+}
+
+// mssFor is the MSS a client may advertise so that its segments fit the
+// tunnel: the MTU minus the fixed headers (RFC 6691). Only an MTU that leaves
+// no payload yields nothing - any other value beats the 536/1220 a stack falls
+// back to - and one too large for an ordinary packet is capped at what it holds.
+func (f family) mssFor(tunnelMTU int) (int, bool) {
+	if tunnelMTU <= 0 {
+		return 0, false
+	}
+	ipHeaderLen := ipv4HeaderLen
+	if f.protocol == iptables.ProtocolIPv6 {
+		ipHeaderLen = ipv6HeaderLen
+	}
+	mss := tunnelMTU - ipHeaderLen - tcpHeaderLen
+	if mss <= 0 {
+		return 0, false
+	}
+	if limit := f.maxMSS(); mss > limit {
+		mss = limit
+	}
+	return mss, true
+}
+
+// maxMSS is the largest MSS an ordinary packet of the family carries.
+func (f family) maxMSS() int {
+	if f.protocol == iptables.ProtocolIPv6 {
+		return maxMSSv6
+	}
+	return maxMSSv4
+}
+
+// mtuWarnings says what the tunnel MTU cannot carry, for the families the
+// server hands out addresses in only.
+func (options ForwardingOptions) mtuWarnings() []string {
+	if options.MTU <= 0 {
+		return nil
+	}
+	var warnings []string
+	for _, f := range options.families() {
+		if minimum := f.minimumMTU(); minimum > 0 && options.MTU < minimum {
+			warnings = append(warnings, fmt.Sprintf(
+				"the tunnel MTU of %d is below the %d an IPv6 link requires unless the layer below fragments and reassembles (RFC 8200, section 5); the MSS clamp helps TCP only - UDP and the other IPv6 protocols keep the MTU they get",
+				options.MTU, minimum))
+		}
+		if _, ok := f.mssFor(options.MTU); !ok {
+			warnings = append(warnings, fmt.Sprintf(
+				"not clamping the %s MSS: a tunnel MTU of %d leaves no room for a payload", f.keyword, options.MTU))
+		}
+	}
+	return warnings
 }
 
 func configureIPTables(options ForwardingOptions) error {
@@ -293,16 +388,30 @@ func configureIPTablesFamily(options ForwardingOptions, f family) error {
 		postrouting = append(postrouting, []string{"-s", f.cidr, "-o", options.GatewayIface, "-j", "MASQUERADE"})
 	}
 
+	// The clients' SYNs decide how large the answers come back, so this is
+	// the direction that matters. In mangle: a filter rule would only see
+	// what its own chain lets through.
+	var mss [][]string
+	if value, ok := f.mssFor(options.MTU); ok {
+		for _, source := range f.sources() {
+			mss = append(mss, []string{"-s", source, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--set-mss", strconv.Itoa(value)})
+		}
+	}
+
 	// Both chains are replaced in one iptables-restore: each table is
 	// swapped at once, and a rebuild that fails leaves the previous rules in
 	// place. Flushing the chain and adding the rules one by one left it
 	// without its rejects for a moment on every rebuild, and open for good
 	// if one of the additions failed.
-	if err := restoreChains(ipt.Proto(), []chainRules{
+	chains := []chainRules{
 		{"filter", clientsChain, clients},
 		{"filter", forwardChain, forward},
 		{"nat", postroutingChain, postrouting},
-	}); err != nil {
+	}
+	if len(mss) > 0 {
+		chains = append(chains, chainRules{"mangle", mssChain, mss})
+	}
+	if err := restoreChains(ipt.Proto(), chains); err != nil {
 		return err
 	}
 
@@ -311,6 +420,44 @@ func configureIPTablesFamily(options ForwardingOptions, f family) error {
 	}
 	if err := ipt.AppendUnique("nat", "POSTROUTING", "-j", postroutingChain); err != nil {
 		return fmt.Errorf("failed to append POSTROUTING rule to nat chain: %w", err)
+	}
+	if len(mss) > 0 {
+		if err := ipt.AppendUnique("mangle", "FORWARD", "-j", mssChain); err != nil {
+			return fmt.Errorf("failed to append FORWARD rule to mangle chain: %w", err)
+		}
+	} else if err := removeMSSChain(ipt); err != nil {
+		return err
+	}
+	return nil
+}
+
+// chainManager is the part of iptables the clamp is removed with, as an
+// interface so that a test can make it fail.
+type chainManager interface {
+	ChainExists(table, chain string) (bool, error)
+	DeleteIfExists(table, chain string, rulespec ...string) error
+	ClearAndDeleteChain(table, chain string) error
+}
+
+// removeMSSChain takes the clamp away when a rebuild no longer yields a value,
+// so that the previous rule does not outlive the configuration that asked.
+func removeMSSChain(ipt chainManager) error {
+	// A missing chain comes back as (false, nil); anything else is a real
+	// failure that must not pass for "nothing to remove".
+	exists, err := ipt.ChainExists("mangle", mssChain)
+	if err != nil {
+		return fmt.Errorf("failed to look for %s: %w", mssChain, err)
+	}
+	if !exists {
+		// No jump either: iptables refuses a rule that names a chain
+		// that does not exist, so the jump went with the chain.
+		return nil
+	}
+	if err := ipt.DeleteIfExists("mangle", "FORWARD", "-j", mssChain); err != nil {
+		return fmt.Errorf("failed to remove the jump to %s: %w", mssChain, err)
+	}
+	if err := ipt.ClearAndDeleteChain("mangle", mssChain); err != nil {
+		return fmt.Errorf("failed to remove %s: %w", mssChain, err)
 	}
 	return nil
 }
@@ -437,6 +584,8 @@ func removeIPTables() {
 			{"filter", "FORWARD", forwardChain},
 			{"filter", "", clientsChain},
 			{"nat", "POSTROUTING", postroutingChain},
+			// The clamp lives in mangle and goes with the rest.
+			{"mangle", "FORWARD", mssChain},
 		} {
 			exists, err := ipt.ChainExists(chain.table, chain.name)
 			if err != nil || !exists {

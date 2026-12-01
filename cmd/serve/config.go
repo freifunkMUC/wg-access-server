@@ -158,6 +158,9 @@ func (cmd *servecmd) ReadConfig() *config.AppConfig {
 	if err := validatePolicies(cmd.AppConfig.VPN.Policies, &cmd.AppConfig.Auth); err != nil {
 		logrus.Fatal(err)
 	}
+	if err := validateTunnelMTU(cmd.AppConfig.WireGuard.MTU); err != nil {
+		logrus.Fatal(err)
+	}
 
 	if cmd.AppConfig.APITokenMaxLifetime < 0 {
 		logrus.Fatalf("apiTokenMaxLifetime must not be negative, but is %s (0 turns the cap off)", cmd.AppConfig.APITokenMaxLifetime)
@@ -352,6 +355,15 @@ var missingPrivateKey = `Missing WireGuard private key:
         privateKey: "<private-key>"
 
 `
+
+// validateTunnelMTU rejects a tunnel MTU no ordinary IP packet fits in: the
+// kernel's WireGuard interface takes any value, so a typo has to be caught here.
+func validateTunnelMTU(mtu int) error {
+	if mtu > network.MaxTunnelMTU {
+		return fmt.Errorf("wireguard.mtu must not exceed %d, the largest ordinary IP packet, but is %d", network.MaxTunnelMTU, mtu)
+	}
+	return nil
+}
 
 // validatePolicies checks the access policies before the server starts: a
 // network that cannot be parsed, or a policy nobody can end up in, is an
