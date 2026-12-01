@@ -20,6 +20,56 @@ func ruleset(t *testing.T, options ForwardingOptions) string {
 	return rules
 }
 
+// A tunnel smaller than the MTU the clients pick for themselves: the MSS they
+// advertise is clamped to what fits it, before any rule that could accept the
+// packet. Without it the answers come back in segments too large for the
+// tunnel and are dropped after the encapsulation.
+func TestNftablesRulesetClampsMSS(t *testing.T) {
+	rules := ruleset(t, ForwardingOptions{
+		CIDR:       "10.44.0.0/24",
+		CIDRv6:     "fd48:4c4:7aa9::/64",
+		NAT44:      true,
+		NAT66:      true,
+		AllowedIPs: []string{"0.0.0.0/0", "::/0"},
+		MTU:        1250,
+	})
+
+	assert.Contains(t, rules, `		ip saddr 10.44.0.0/24 tcp flags & (syn|rst) == syn tcp option maxseg size set 1210
+		ip saddr 10.44.0.0/24 ip daddr 0.0.0.0/0 accept
+		ip saddr 10.44.0.0/24 reject
+		ip6 saddr fd48:4c4:7aa9::/64 tcp flags & (syn|rst) == syn tcp option maxseg size set 1190
+`)
+}
+
+// The ruleset is one table, deleted and written again on every rebuild, so a
+// rebuild accumulates nothing: the same options give the same ruleset, a new
+// MTU replaces the old value, and an MTU that cannot be clamped leaves no rule
+// behind - the nftables backend has no chain of its own to leak.
+func TestNftablesRulesetIsReplacedNotAccumulated(t *testing.T) {
+	options := ForwardingOptions{CIDR: "10.44.0.0/24", AllowedIPs: []string{"0.0.0.0/0"}, MTU: 1250}
+
+	assert.Equal(t, ruleset(t, options), ruleset(t, options))
+	assert.Contains(t, ruleset(t, options), "maxseg size set 1210")
+
+	bigger := options
+	bigger.MTU = 1420
+	assert.Contains(t, ruleset(t, bigger), "maxseg size set 1380")
+	assert.NotContains(t, ruleset(t, bigger), "maxseg size set 1210")
+
+	for _, mtu := range []int{0, 40} {
+		disabled := options
+		disabled.MTU = mtu
+		assert.NotContains(t, ruleset(t, disabled), "maxseg", "an MTU of %d leaves nothing to clamp", mtu)
+	}
+}
+
+// Without an MTU there is nothing to clamp to: the ruleset stays what it was.
+func TestNftablesRulesetWithoutMTU(t *testing.T) {
+	rules := ruleset(t, ForwardingOptions{CIDR: "10.44.0.0/24", AllowedIPs: []string{"0.0.0.0/0"}})
+
+	assert.NotContains(t, rules, "maxseg")
+}
+
 // The defaults: dual stack, everything allowed, NAT for both families.
 func TestNftablesRulesetDefaults(t *testing.T) {
 	rules := ruleset(t, ForwardingOptions{
