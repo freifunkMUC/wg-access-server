@@ -2,12 +2,12 @@
 
 wg-access-server supports 4 storage backends.
 
-| Backend  | Persistent | Supports HA | Use Case                                 |
-| -------- | ---------- | ----------- | ---------------------------------------- |
-| memory   | ❌         | ❌          | Local development                        |
-| sqlite3  | ✔️         | ❌          | Production - single instance deployments |
-| postgres | ✔️         | ✔️          | Production - multi instance deployments  |
-| mysql    | ✔️         | ❌          | Production - single instance deployments |
+| Backend  | Persistent | Multiple server replicas | Typical use                         |
+| -------- | ---------- | ------------------------ | ----------------------------------- |
+| memory   | ❌         | ❌                       | Local development                   |
+| sqlite3  | ✔️         | ❌                       | Single-server deployments           |
+| postgres | ✔️         | ✔️                       | Single- or multi-replica deployments |
+| mysql    | ✔️         | ✔️                       | Single- or multi-replica deployments |
 
 ## Backends
 
@@ -22,9 +22,9 @@ This is the default backend if you're running the docker container directly or u
 
 The database file will be written to `/data/db.sqlite3` within the container by default.
 
-Sqlite3 is probably the simplest storage backend to get started with because it doesn't require
-any additional setup to be done. It should work out of the box and should be able to support a
-large number of users & devices.
+SQLite is the simplest persistent backend to get started with because it requires no separate
+database service. It is for single-server deployments; use PostgreSQL or MySQL when running
+multiple server replicas.
 
 Example connection string:
 
@@ -41,12 +41,11 @@ Example connection string:
 
 ### PostgreSQL
 
-This backend requires an external Postgres database to be deployed. Every release is tested against
-PostgreSQL 13 and 18, the oldest and the newest version their vendor supports; the versions in
-between are expected to work and are checked before releases.
+This backend requires an external PostgreSQL database. CI tests against PostgreSQL 13, 17 and 18;
+other versions are not part of that test matrix.
 
-Postgres experimentally supports highly-available deployments of wg-access-server
-and is the recommended storage backend where possible.
+PostgreSQL supports deployments with multiple wg-access-server replicas and is the recommended
+backend for that setup. MySQL also supports multiple replicas.
 If you have pgbouncer running in front of PostgreSQL, make sure it is running in "Session pooling" mode,
 as the more aggressive modes like "Transaction Pooling" break LISTEN/NOTIFY which we rely on.
 They also break the session-level advisory lock that keeps replicas from assigning the same VPN
@@ -151,12 +150,12 @@ migration runs are left behind.
 The migrate command was added in `v0.3.0` and is provided on a _best effort_ level. As an open source
 project any community support here is warmly welcomed.
 
-### Example: `file://` to `sqlite3://`
+### Legacy migration: `file://` to `sqlite3://`
 
 If you're using the now deprecated `file://` backend you can migrate to `sqlite3://` like this:
 
 ```bash
-# after upgrading to place1/wg-access-server:v0.3.0
+# Use the last image that supports `file://`: `place1/wg-access-server:v0.3.0`.
 docker exec -it <container-name> wg-access-server migrate file:///data sqlite3:///data/db.sqlite3
 ```
 

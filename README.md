@@ -1,19 +1,20 @@
 # wg-access-server
 
-wg-access-server is a single binary file that contains a WireGuard
-VPN server and a web user interface for device management. We support user authentication,
-_1-click_ device enrollment that works with macOS, Linux, Windows, iOS/iPadOS and Android
-including QR codes. Furthermore, you can choose from different network isolation modes for a
-better control over connected devices. Generally speaking you can customize the project
-to your use-case with relative ease.
+wg-access-server is a self-hosted WireGuard VPN management server. It combines a
+WireGuard server with a web interface for user sign-in, device enrollment and
+access management. Users can sign in through an existing identity provider or
+a local account list. Administrators control which networks VPN clients may
+reach.
 
-This project aims to provide a simple VPN solution for developers,
-homelab enthusiasts, and anyone else who is adventurous.
+Freifunk München has maintained this project since 2019 and runs it in
+production for its community VPN. The project began as a fork of
+[James Batt's original work](https://github.com/Place1/wg-access-server) and
+has since grown to support operational needs such as IPv6, shared database
+storage for multiple server replicas, access policies, API tokens and audit
+logging.
 
-**This is a fork of the original work of place1, maintained by [Freifunk Munich](https://ffmuc.net/).
-Since the upstream is currently unmaintained, we try to add new features and keep the project up to date and in a working state.**
-
-**Contributions are always welcome so that we can offer new bug fixes, features and improvements to the users of this project**.
+Contributions to code and documentation are welcome. See [About](https://www.freie-netze.org/wg-access-server/about/)
+for how to get involved.
 
 ## Features
 
@@ -50,7 +51,7 @@ Quick Links:
 - [Configuration overview](https://www.freie-netze.org/wg-access-server/configuration/)
 - [Deploy with Docker](https://www.freie-netze.org/wg-access-server/deployment/docker/)
 - [Deploy with Docker Compose](https://www.freie-netze.org/wg-access-server/deployment/docker-compose/)
-- [Deploy with Helm](https://www.freie-netze.org/wg-access-server/deployment/kubernetes/)
+- [Kubernetes/Helm status](https://www.freie-netze.org/wg-access-server/deployment/kubernetes/)
 - [Raspberry Pi with Pi-hole](https://www.freie-netze.org/wg-access-server/deployment/raspberry-pi-pi-hole/)
 
 ## Try it out
@@ -91,12 +92,12 @@ database, single sign-on - follow the deployment documentation:
 It also covers what to do when the kernel modules cannot be loaded, and how to keep the private key
 so that the devices you added keep working.
 
-## Running on Kubernetes via Helm
+## Kubernetes
 
-The Helm chart included in this repository has been removed due to lack of expertise on our side and nobody answering
-our call for aid.  
-If you are a Kubernetes/Helm user, please consider stepping up and taking over maintenance of the chart at
-https://github.com/freifunkMUC/wg-access-server-chart.
+This repository does not include or maintain a Kubernetes deployment chart.
+A separate Helm chart is available at
+[freifunkMUC/wg-access-server-chart](https://github.com/freifunkMUC/wg-access-server-chart);
+consult that repository for its deployment instructions and support status.
 
 ## Screenshots
 
