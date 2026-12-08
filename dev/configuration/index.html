@@ -1121,7 +1121,7 @@ values would otherwise quietly win.</p>
 <td><code>vpn.nat44</code></td>
 <td></td>
 <td><code>true</code></td>
-<td>Disables NAT for IPv4</td>
+<td>Enable or disable NAT for IPv4</td>
 </tr>
 <tr>
 <td><code>WG_IPV6_NAT_ENABLED</code></td>
@@ -1129,7 +1129,7 @@ values would otherwise quietly win.</p>
 <td><code>vpn.nat66</code></td>
 <td></td>
 <td><code>true</code></td>
-<td>Disables NAT for IPv6</td>
+<td>Enable or disable NAT for IPv6</td>
 </tr>
 <tr>
 <td><code>WG_VPN_CLIENT_ISOLATION</code></td>
@@ -1137,7 +1137,7 @@ values would otherwise quietly win.</p>
 <td><code>vpn.clientIsolation</code></td>
 <td></td>
 <td><code>false</code></td>
-<td>BLock or allow traffic between client devices (client isolation)</td>
+<td>Prevent VPN clients from sending traffic to one another</td>
 </tr>
 <tr>
 <td><code>WG_VPN_CIDRV6</code></td>
@@ -1161,7 +1161,7 @@ values would otherwise quietly win.</p>
 <td><code>vpn.allowedIPs</code></td>
 <td></td>
 <td><code>0.0.0.0/0, ::/0</code></td>
-<td>Allowed IPs that clients may route through this VPN. This will be set in the client's WireGuard connection file and routing is also enforced by the server using iptables.</td>
+<td>Allowed IPs that clients may route through this VPN. This is set in the client's WireGuard configuration and enforced by the server firewall.</td>
 </tr>
 <tr>
 <td><code>WG_VPN_FIREWALL</code></td>

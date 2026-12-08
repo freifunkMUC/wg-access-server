@@ -498,10 +498,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#example-file-to-sqlite3" class="md-nav__link">
+  <a href="#legacy-migration-file-to-sqlite3" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Example: file:// to sqlite3://
+        Legacy migration: file:// to sqlite3://
       
     </span>
   </a>
@@ -918,10 +918,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#example-file-to-sqlite3" class="md-nav__link">
+  <a href="#legacy-migration-file-to-sqlite3" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Example: file:// to sqlite3://
+        Legacy migration: file:// to sqlite3://
       
     </span>
   </a>
@@ -971,8 +971,8 @@
 <tr>
 <th>Backend</th>
 <th>Persistent</th>
-<th>Supports HA</th>
-<th>Use Case</th>
+<th>Multiple server replicas</th>
+<th>Typical use</th>
 </tr>
 </thead>
 <tbody>
@@ -986,19 +986,19 @@
 <td>sqlite3</td>
 <td>✔️</td>
 <td>❌</td>
-<td>Production - single instance deployments</td>
+<td>Single-server deployments</td>
 </tr>
 <tr>
 <td>postgres</td>
 <td>✔️</td>
 <td>✔️</td>
-<td>Production - multi instance deployments</td>
+<td>Single- or multi-replica deployments</td>
 </tr>
 <tr>
 <td>mysql</td>
 <td>✔️</td>
-<td>❌</td>
-<td>Production - single instance deployments</td>
+<td>✔️</td>
+<td>Single- or multi-replica deployments</td>
 </tr>
 </tbody>
 </table>
@@ -1009,9 +1009,9 @@ another storage backend. Data will be lost between restarts. Handy for developme
 <h3 id="sqlite3">SQLite3<a class="headerlink" href="#sqlite3" title="Permanent link"> ¶</a></h3>
 <p>This is the default backend if you're running the docker container directly or using docker-compose.</p>
 <p>The database file will be written to <code>/data/db.sqlite3</code> within the container by default.</p>
-<p>Sqlite3 is probably the simplest storage backend to get started with because it doesn't require
-any additional setup to be done. It should work out of the box and should be able to support a
-large number of users &amp; devices.</p>
+<p>SQLite is the simplest persistent backend to get started with because it requires no separate
+database service. It is for single-server deployments; use PostgreSQL or MySQL when running
+multiple server replicas.</p>
 <p>Example connection string:</p>
 <ul>
 <li>Relative path: <code>sqlite3://path/to/db.sqlite3</code></li>
@@ -1026,11 +1026,10 @@ upgrade rebuilds the <code>devices</code> table once. The data is carried over, 
 leave the table alone. The PostgreSQL schema is unchanged; for MySQL see below.</p>
 </div>
 <h3 id="postgresql">PostgreSQL<a class="headerlink" href="#postgresql" title="Permanent link"> ¶</a></h3>
-<p>This backend requires an external Postgres database to be deployed. Every release is tested against
-PostgreSQL 13 and 18, the oldest and the newest version their vendor supports; the versions in
-between are expected to work and are checked before releases.</p>
-<p>Postgres experimentally supports highly-available deployments of wg-access-server
-and is the recommended storage backend where possible.
+<p>This backend requires an external PostgreSQL database. CI tests against PostgreSQL 13, 17 and 18;
+other versions are not part of that test matrix.</p>
+<p>PostgreSQL supports deployments with multiple wg-access-server replicas and is the recommended
+backend for that setup. MySQL also supports multiple replicas.
 If you have pgbouncer running in front of PostgreSQL, make sure it is running in "Session pooling" mode,
 as the more aggressive modes like "Transaction Pooling" break LISTEN/NOTIFY which we rely on.
 They also break the session-level advisory lock that keeps replicas from assigning the same VPN
@@ -1115,9 +1114,9 @@ themselves, their second factors and their passkeys - between backends using the
 migration runs are left behind.</p>
 <p>The migrate command was added in <code>v0.3.0</code> and is provided on a <em>best effort</em> level. As an open source
 project any community support here is warmly welcomed.</p>
-<h3 id="example-file-to-sqlite3">Example: <code>file://</code> to <code>sqlite3://</code><a class="headerlink" href="#example-file-to-sqlite3" title="Permanent link"> ¶</a></h3>
+<h3 id="legacy-migration-file-to-sqlite3">Legacy migration: <code>file://</code> to <code>sqlite3://</code><a class="headerlink" href="#legacy-migration-file-to-sqlite3" title="Permanent link"> ¶</a></h3>
 <p>If you're using the now deprecated <code>file://</code> backend you can migrate to <code>sqlite3://</code> like this:</p>
-<div class="highlight"><pre><span></span><code><span class="c1"># after upgrading to place1/wg-access-server:v0.3.0</span>
+<div class="highlight"><pre><span></span><code><span class="c1"># Use the last image that supports `file://`: `place1/wg-access-server:v0.3.0`.</span>
 docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>-it<span class="w"> </span>&lt;container-name&gt;<span class="w"> </span>wg-access-server<span class="w"> </span>migrate<span class="w"> </span>file:///data<span class="w"> </span>sqlite3:///data/db.sqlite3
 </code></pre></div>
 <p>If you need to do the above within a kubernetes deployment substitute <code>docker exec</code> with the equivalent

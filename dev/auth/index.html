@@ -1053,15 +1053,10 @@
 
 
 <h1 id="authentication">Authentication<a class="headerlink" href="#authentication" title="Permanent link"> ¶</a></h1>
-<p>Authentication is pluggable in wg-access-server. Community contributions are welcome
-for supporting new authentication backends.</p>
-<p>If you're just getting started you can skip over this section and rely on the default
-admin account instead.</p>
-<p>If your authentication system is not yet supported and you aren't quite ready to
-contribute you could try using a project like <a href="https://github.com/dexidp/dex">dex</a>
-or SaaS provider like <a href="https://auth0.com/">Auth0</a> which supports a wider variety of
-authentication protocols. wg-access-server can happily be an OpenID Connect client
-to a larger solution like this.</p>
+<p>wg-access-server supports local user lists, OpenID Connect, GitLab and GitHub
+authentication. Configure the providers in <code>config.yaml</code>. To create the built-in
+administrator account, set <code>adminPassword</code>; otherwise, configure an authentication
+provider that grants administrator access.</p>
 <p>The following authentication backends are currently supported:</p>
 <table>
 <thead>
@@ -1074,8 +1069,8 @@ to a larger solution like this.</p>
 <tbody>
 <tr>
 <td>Simple Auth</td>
-<td>Deployments with a static list of users. Simple and great for self-hosters and home use-cases</td>
-<td>Recommended, default for the admin account</td>
+<td>Deployments with a static list of users</td>
+<td>Fallback for the built-in admin account when no auth backend is configured</td>
 </tr>
 <tr>
 <td>Basic Auth</td>
@@ -1088,8 +1083,8 @@ to a larger solution like this.</p>
 <td></td>
 </tr>
 <tr>
-<td>Gitlab</td>
-<td>For delegating authentication to gitlab. Supports self-hosted Gitlab.</td>
+<td>GitLab</td>
+<td>For delegating authentication to GitLab. Supports self-hosted GitLab.</td>
 <td></td>
 </tr>
 <tr>
@@ -1412,11 +1407,10 @@ API: adding devices, downloading their configuration, and whatever else the pers
 <p>A sign-in writes a row: the identifier the provider uses for the person, which provider it was, their
 display name and email address as the provider reports them, and the time. It is replaced at every
 sign-in, so it always describes the last one.</p>
-<p>The server needs this because almost everything it does happens while nobody is signed in. The
-device list, the DNS zone and the firewall rules are built by a background job or after a restart,
-and until now the only thing it knew about a person outside their session was the owner of a device.
-It is also what the access policies will be built on: which groups somebody is in is something only
-their identity provider knows, and only at the moment they sign in.</p>
+<p>The server needs this because much of its work happens while nobody is signed in. The device list,
+DNS zone and firewall rules are built by background jobs or after a restart. The stored identity
+also supplies the groups used by access policies; those claims are available from the identity
+provider at sign-in.</p>
 <p>Two things follow from it:</p>
 <ul>
 <li>The admin page shows when somebody last signed in, and it lists people who have signed in but have
