@@ -1,25 +1,18 @@
 # Authentication
 
-Authentication is pluggable in wg-access-server. Community contributions are welcome
-for supporting new authentication backends.
-
-If you're just getting started you can skip over this section and rely on the default
-admin account instead.
-
-If your authentication system is not yet supported and you aren't quite ready to
-contribute you could try using a project like [dex](https://github.com/dexidp/dex)
-or SaaS provider like [Auth0](https://auth0.com/) which supports a wider variety of
-authentication protocols. wg-access-server can happily be an OpenID Connect client
-to a larger solution like this.
+wg-access-server supports local user lists, OpenID Connect, GitLab and GitHub
+authentication. Configure the providers in `config.yaml`. To create the built-in
+administrator account, set `adminPassword`; otherwise, configure an authentication
+provider that grants administrator access.
 
 The following authentication backends are currently supported:
 
 | Backend        | Use Case                                                                                      | Notes                                                               |
 | -------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Simple Auth    | Deployments with a static list of users. Simple and great for self-hosters and home use-cases | Recommended, default for the admin account                          |
+| Simple Auth    | Deployments with a static list of users                                                     | Fallback for the built-in admin account when no auth backend is configured |
 | Basic Auth     | Like Simple Auth, but using HTTP Basic Auth for login                                         | Logout does not work because browsers caches Basic Auth credentials |
 | OpenID Connect | For delegating authentication to an existing identity solution                                |                                                                     |
-| Gitlab         | For delegating authentication to gitlab. Supports self-hosted Gitlab.                         |                                                                     |
+| GitLab         | For delegating authentication to GitLab. Supports self-hosted GitLab.                       |                                                                     |
 | GitHub         | Signing in with a GitHub account, restricted to organizations, teams or users. Supports GitHub Enterprise Server. | Needs an OAuth app, see [GitHub](#github) |
 
 If `adminPassword` is set, an administrator account will be added with the username of `adminUsername` (default `admin`)
@@ -365,11 +358,10 @@ A sign-in writes a row: the identifier the provider uses for the person, which p
 display name and email address as the provider reports them, and the time. It is replaced at every
 sign-in, so it always describes the last one.
 
-The server needs this because almost everything it does happens while nobody is signed in. The
-device list, the DNS zone and the firewall rules are built by a background job or after a restart,
-and until now the only thing it knew about a person outside their session was the owner of a device.
-It is also what the access policies will be built on: which groups somebody is in is something only
-their identity provider knows, and only at the moment they sign in.
+The server needs this because much of its work happens while nobody is signed in. The device list,
+DNS zone and firewall rules are built by background jobs or after a restart. The stored identity
+also supplies the groups used by access policies; those claims are available from the identity
+provider at sign-in.
 
 Two things follow from it:
 

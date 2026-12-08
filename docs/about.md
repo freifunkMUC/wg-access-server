@@ -1,9 +1,10 @@
 # About
 
-wg-access-server was started by [James Batt (place1)](https://github.com/Place1/wg-access-server) in
-2019. When the original project stopped being maintained, [Freifunk München](https://ffmuc.net/)
-continued it in this fork: keeping it up to date and secure, and adding what our users asked for -
-IPv6, several server replicas sharing one database, renaming devices, API tokens and more.
+wg-access-server began in 2019 as a project by
+[James Batt](https://github.com/Place1/wg-access-server). [Freifunk München](https://ffmuc.net/)
+has maintained this fork since then, adding features shaped by operating a
+shared VPN service. These include IPv6, multi-replica operation with shared
+database storage, access policies, API tokens and audit logging.
 
 It is free software under the [MIT License](https://github.com/freifunkMUC/wg-access-server/blob/master/LICENSE).
 
