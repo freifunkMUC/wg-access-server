@@ -121,8 +121,8 @@ type ForwardingOptions struct {
 	ServerAddresses []string
 	// MTU is the MTU of the tunnel. The internet sizes its segments by the
 	// MSS a client advertises, and a client's MTU may exceed this one - so
-	// the clients' SYNs are rewritten to what the tunnel holds. Zero leaves
-	// the MSS alone.
+	// the clients' SYNs are rewritten to what the tunnel holds. Zero means
+	// the tunnel MTU is unknown, and the MSS is left alone.
 	MTU int
 	// Firewall is the backend that sets up the rules: FirewallIPTables,
 	// FirewallNftables or FirewallNone.
@@ -272,8 +272,8 @@ const (
 )
 
 // MaxTunnelMTU is the largest MTU an ordinary IP packet allows. The kernel's
-// WireGuard interface takes any value at all - only the userspace one refuses
-// above it - so the configuration checks it itself.
+// WireGuard interface checks almost nothing - it takes 70000 alike - so the
+// configuration has to check it itself; the userspace device refuses it anyway.
 const MaxTunnelMTU = 65535
 
 // minimumMTU is the smallest MTU the family requires of a link, zero for

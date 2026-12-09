@@ -10,27 +10,43 @@ import (
 	"github.com/freifunkMUC/wg-access-server/internal/network"
 )
 
-// A tunnel MTU above the largest ordinary IP packet is a typo, not a tuning
-// value: the kernel's WireGuard interface would take it - only the userspace
-// one refuses - and the clamp would hide it behind a capped MSS.
+// A tunnel MTU the device would refuse, or that no packet fits in, is a typo
+// and is rejected in words: the kernel's WireGuard interface takes 0 and 70000
+// alike, and only fails later - with 0 by routing nothing through the tunnel.
 func TestValidateTunnelMTU(t *testing.T) {
 	for _, tc := range []struct {
 		mtu  int
-		want bool // accepted
+		want string // empty: accepted
 	}{
-		{0, true}, // unset: the clamp leaves the MSS alone
-		{1420, true},
-		{1250, true},
-		{network.MaxTunnelMTU, true},
-		{network.MaxTunnelMTU + 1, false},
-		{70000, false},
+		{-5, "must not be negative"},
+		{-1, "must not be negative"},
+		{0, "must be at least 1"},
+		{1, ""}, // legal to the device, if not to any network
+		{1250, ""},
+		{1420, ""},
+		{network.MaxTunnelMTU, ""},
+		{network.MaxTunnelMTU + 1, "must not exceed"},
+		{70000, "must not exceed"},
 	} {
-		err := validateTunnelMTU(tc.mtu)
-		if tc.want && err != nil {
+		err := validateTunnelMTU(config.WireGuardConfig{Enabled: true, MTU: tc.mtu})
+		switch {
+		case tc.want == "" && err != nil:
 			t.Errorf("mtu %d was rejected: %v", tc.mtu, err)
+		case tc.want == "":
+		case err == nil:
+			t.Errorf("mtu %d was accepted, want it rejected with %q", tc.mtu, tc.want)
+		case !strings.Contains(err.Error(), tc.want):
+			t.Errorf("mtu %d: got %q, want it to say %q", tc.mtu, err, tc.want)
 		}
-		if !tc.want && err == nil {
-			t.Errorf("mtu %d was accepted, want it rejected", tc.mtu)
+	}
+}
+
+// Without the embedded WireGuard there is no tunnel, so its MTU is never
+// applied and is not worth stopping the server for.
+func TestValidateTunnelMTUSkippedWithoutWireGuard(t *testing.T) {
+	for _, mtu := range []int{-5, 0, 70000} {
+		if err := validateTunnelMTU(config.WireGuardConfig{MTU: mtu}); err != nil {
+			t.Errorf("mtu %d was rejected with WireGuard disabled: %v", mtu, err)
 		}
 	}
 }

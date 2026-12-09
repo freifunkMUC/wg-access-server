@@ -158,7 +158,7 @@ func (cmd *servecmd) ReadConfig() *config.AppConfig {
 	if err := validatePolicies(cmd.AppConfig.VPN.Policies, &cmd.AppConfig.Auth); err != nil {
 		logrus.Fatal(err)
 	}
-	if err := validateTunnelMTU(cmd.AppConfig.WireGuard.MTU); err != nil {
+	if err := validateTunnelMTU(cmd.AppConfig.WireGuard); err != nil {
 		logrus.Fatal(err)
 	}
 
@@ -356,10 +356,23 @@ var missingPrivateKey = `Missing WireGuard private key:
 
 `
 
-// validateTunnelMTU rejects a tunnel MTU no ordinary IP packet fits in: the
-// kernel's WireGuard interface takes any value, so a typo has to be caught here.
-func validateTunnelMTU(mtu int) error {
-	if mtu > network.MaxTunnelMTU {
+// validateTunnelMTU rejects a tunnel MTU the device would refuse or that no
+// packet fits in. The kernel's WireGuard interface checks almost nothing - it
+// takes 0 and 70000 alike - so a typo has to be caught here, in words. With the
+// embedded WireGuard disabled the MTU is never applied, so anything goes.
+func validateTunnelMTU(wireguard config.WireGuardConfig) error {
+	mtu := wireguard.MTU
+	if !wireguard.Enabled {
+		return nil
+	}
+	switch {
+	case mtu < 0:
+		return fmt.Errorf("wireguard.mtu must not be negative, but is %d", mtu)
+	case mtu == 0:
+		// The kernel accepts 0 and then routes nothing through the tunnel;
+		// the userspace device refuses it outright.
+		return fmt.Errorf("wireguard.mtu must be at least 1, but is 0 (an MTU of 0 leaves the tunnel unable to carry anything)")
+	case mtu > network.MaxTunnelMTU:
 		return fmt.Errorf("wireguard.mtu must not exceed %d, the largest ordinary IP packet, but is %d", network.MaxTunnelMTU, mtu)
 	}
 	return nil
