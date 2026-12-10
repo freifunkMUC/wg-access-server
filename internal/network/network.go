@@ -269,6 +269,10 @@ const (
 	// only the TCP one. 65535 in IPv6 would mean jumbograms (RFC 2675).
 	maxMSSv4 = 65495
 	maxMSSv6 = 65515
+	// The smallest MSS TCPMSS is documented for, and the smallest a stack has
+	// to accept (RFC 9293, section 3.7.1). Below it there is nothing to clamp
+	// to: such a tunnel cannot carry a connection at all.
+	minMSS = 536
 )
 
 // MaxTunnelMTU is the largest MTU an ordinary IP packet allows. The kernel's
@@ -287,9 +291,10 @@ func (f family) minimumMTU() int {
 }
 
 // mssFor is the MSS a client may advertise so that its segments fit the
-// tunnel: the MTU minus the fixed headers (RFC 6691). Only an MTU that leaves
-// no payload yields nothing - any other value beats the 536/1220 a stack falls
-// back to - and one too large for an ordinary packet is capped at what it holds.
+// tunnel: the MTU minus the fixed headers (RFC 6691). A tunnel that cannot
+// carry the smallest MSS yields nothing: such an MTU is broken, and clamping
+// below 536 is neither documented for TCPMSS nor accepted by any stack. One
+// too large for an ordinary packet is capped at what it holds.
 func (f family) mssFor(tunnelMTU int) (int, bool) {
 	if tunnelMTU <= 0 {
 		return 0, false
@@ -299,7 +304,7 @@ func (f family) mssFor(tunnelMTU int) (int, bool) {
 		ipHeaderLen = ipv6HeaderLen
 	}
 	mss := tunnelMTU - ipHeaderLen - tcpHeaderLen
-	if mss <= 0 {
+	if mss < minMSS {
 		return 0, false
 	}
 	if limit := f.maxMSS(); mss > limit {
@@ -331,7 +336,8 @@ func (options ForwardingOptions) mtuWarnings() []string {
 		}
 		if _, ok := f.mssFor(options.MTU); !ok {
 			warnings = append(warnings, fmt.Sprintf(
-				"not clamping the %s MSS: a tunnel MTU of %d leaves no room for a payload", f.keyword, options.MTU))
+				"not clamping the %s MSS: a tunnel MTU of %d cannot carry the %d that is the smallest MSS a stack accepts",
+				f.keyword, options.MTU, minMSS))
 		}
 	}
 	return warnings

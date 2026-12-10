@@ -10,10 +10,9 @@ import (
 )
 
 // The MSS a client may advertise is what the tunnel carries minus the fixed
-// headers, as RFC 6691 prescribes. Every MTU that leaves a payload is clamped,
-// however small: 536 and 1220 are the values a stack falls back to when no
-// option arrives, not floors - a smaller advertised value is still better than
-// that fallback. Only an MTU with no room for a payload yields nothing.
+// headers, as RFC 6691 prescribes. A tunnel that cannot carry the smallest MSS
+// a stack accepts yields nothing: clamping below it is not a repair, and
+// TCPMSS is not documented for it.
 func TestMSSFor(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -26,12 +25,14 @@ func TestMSSFor(t *testing.T) {
 		{"IPv4", family{protocol: iptables.ProtocolIPv4}, 1250, 1210, true},
 		{"IPv6 headers are longer", family{protocol: iptables.ProtocolIPv6}, 1250, 1190, true},
 		{"a larger tunnel allows more", family{protocol: iptables.ProtocolIPv4}, 1420, 1380, true},
-		{"the MSS default of IPv4", family{protocol: iptables.ProtocolIPv4}, 576, 536, true},
-		{"the MSS default of IPv6", family{protocol: iptables.ProtocolIPv6}, 1280, 1220, true},
-		{"below the IPv4 default, still clamped", family{protocol: iptables.ProtocolIPv4}, 575, 535, true},
-		{"a small tunnel, still clamped", family{protocol: iptables.ProtocolIPv4}, 400, 360, true},
-		{"IPv6 without room", family{protocol: iptables.ProtocolIPv6}, 60, 0, false},
-		{"IPv4 without room", family{protocol: iptables.ProtocolIPv4}, 40, 0, false},
+		// The floor is 536 for both families: TCPMSS is documented from it,
+		// and no stack accepts less. IPv6 reaches it at a larger MTU.
+		{"the smallest IPv4 clamp", family{protocol: iptables.ProtocolIPv4}, 576, 536, true},
+		{"the smallest IPv6 clamp", family{protocol: iptables.ProtocolIPv6}, 596, 536, true},
+		{"one byte short of the floor", family{protocol: iptables.ProtocolIPv4}, 575, 0, false},
+		{"one byte short of the floor, IPv6", family{protocol: iptables.ProtocolIPv6}, 595, 0, false},
+		{"a tunnel far too small", family{protocol: iptables.ProtocolIPv4}, 400, 0, false},
+		{"a tunnel with no room at all", family{protocol: iptables.ProtocolIPv4}, 40, 0, false},
 		// The MSS option is a 16-bit field, but the packet around it limits
 		// the value long before that: an IPv4 total length counts its
 		// headers, an IPv6 payload length only what follows its own.
@@ -51,8 +52,9 @@ func TestMSSFor(t *testing.T) {
 }
 
 // What the tunnel MTU cannot carry. IPv4 has no link minimum, so a small MTU
-// draws no warning there at all; IPv6 has one, and it is about the family being
-// configured - a server without an IPv6 network says nothing about IPv6.
+// draws no warning there as long as the clamp still fits; IPv6 has one, and it
+// is about the family being configured - a server without an IPv6 network says
+// nothing about IPv6.
 func TestMTUWarnings(t *testing.T) {
 	v4 := func(mtu int) ForwardingOptions {
 		return ForwardingOptions{CIDR: "10.44.0.0/24", AllowedIPs: []string{"0.0.0.0/0"}, MTU: mtu}
@@ -61,18 +63,18 @@ func TestMTUWarnings(t *testing.T) {
 		return ForwardingOptions{CIDRv6: "fd48:4c4:7aa9::/64", AllowedIPs: []string{"::/0"}, MTU: mtu}
 	}
 
-	// IPv4 below 576 is inefficient, not a violation: 400 leaves an MSS of
-	// 360 and works.
-	assert.Empty(t, v4(400).mtuWarnings())
+	// 600 is a poor IPv4 tunnel but not a broken one: the clamp is 560.
+	assert.Empty(t, v4(600).mtuWarnings())
 	assert.Empty(t, v4(1250).mtuWarnings())
 
-	// An IPv4 tunnel with no room for a payload cannot be clamped at all.
-	warnings := v4(40).mtuWarnings()
+	// Below the floor there is nothing to clamp to.
+	warnings := v4(575).mtuWarnings()
 	require.Len(t, warnings, 1)
 	assert.Contains(t, warnings[0], "not clamping the ip MSS")
+	assert.Contains(t, warnings[0], "536")
 
 	// IPv6 is required to carry 1280 unless the layer below fragments, and
-	// the clamp only fixes TCP.
+	// the clamp only fixes TCP. Below 1280 it still clamps.
 	warnings = v6(1250).mtuWarnings()
 	require.Len(t, warnings, 1)
 	assert.Contains(t, warnings[0], "1280")
@@ -83,23 +85,28 @@ func TestMTUWarnings(t *testing.T) {
 	both.CIDRv6 = "fd48:4c4:7aa9::/64"
 	assert.Len(t, both.mtuWarnings(), 1)
 
-	// An IPv6 tunnel with no room for a payload says both things.
-	warnings = v6(60).mtuWarnings()
+	// An IPv6 tunnel too small for any MSS says both things.
+	warnings = v6(595).mtuWarnings()
 	require.Len(t, warnings, 2)
 
 	assert.Empty(t, v4(0).mtuWarnings())
 }
 
-// The MSS itself does not depend on the warnings: 400 gives 360 and an IPv6
-// tunnel of 1250 gives 1190, clamped in both cases.
+// The boundaries are exact: the smallest MSS a stack accepts is still clamped
+// to, one byte less of tunnel is not.
 func TestMSSForSmallTunnels(t *testing.T) {
-	mss, ok := family{protocol: iptables.ProtocolIPv4}.mssFor(400)
-	require.True(t, ok)
-	assert.Equal(t, 360, mss)
+	for _, tc := range []struct {
+		f    family
+		mtu  int
+		want int
+	}{{family{protocol: iptables.ProtocolIPv4}, 576, 536}, {family{protocol: iptables.ProtocolIPv6}, 596, 536}} {
+		mss, ok := tc.f.mssFor(tc.mtu)
+		require.True(t, ok)
+		assert.Equal(t, tc.want, mss)
 
-	mss, ok = family{protocol: iptables.ProtocolIPv6}.mssFor(1250)
-	require.True(t, ok)
-	assert.Equal(t, 1190, mss)
+		_, ok = tc.f.mssFor(tc.mtu - 1)
+		assert.False(t, ok, "an MTU of %d must not be clamped", tc.mtu-1)
+	}
 }
 
 func TestParseAddresses(t *testing.T) {

@@ -176,16 +176,16 @@ func TestIPTablesClampIsRebuiltInPlace(t *testing.T) {
 }
 
 // The clamp does not outlive the configuration that asked for it: a rebuild
-// with the MTU unset, or with one that leaves no room for a payload, has to
-// take the chain and its jump away. Leaving them would keep rewriting the MSS
-// of clients the configuration no longer describes, and the warning at startup
-// would be the only trace of it.
+// with the MTU unset, or with one too small for the smallest MSS a stack
+// accepts, has to take the chain and its jump away. Leaving them would keep
+// rewriting the MSS of clients the configuration no longer describes, and the
+// warning at startup would be the only trace of it.
 func TestIPTablesClampIsDroppedWhenNothingIsClamped(t *testing.T) {
 	if !netnsTest(t, "iptables", "ip6tables") {
 		return
 	}
 
-	for _, mtu := range []int{0, 40} {
+	for _, mtu := range []int{0, 575} {
 		options := ForwardingOptions{
 			Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", AllowedIPs: []string{"0.0.0.0/0"}, MTU: 1250,
 		}

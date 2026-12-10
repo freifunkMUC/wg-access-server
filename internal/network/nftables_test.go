@@ -1,6 +1,7 @@
 package network
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,9 +22,11 @@ func ruleset(t *testing.T, options ForwardingOptions) string {
 }
 
 // A tunnel smaller than the MTU the clients pick for themselves: the MSS they
-// advertise is clamped to what fits it, before any rule that could accept the
+// advertise is lowered to what fits it, before any rule that could accept the
 // packet. Without it the answers come back in segments too large for the
-// tunnel and are dropped after the encapsulation.
+// tunnel and are dropped after the encapsulation. The guard makes "lowered"
+// explicit: only an MSS above the clamp is touched, so a client that already
+// advertises less keeps its own value.
 func TestNftablesRulesetClampsMSS(t *testing.T) {
 	rules := ruleset(t, ForwardingOptions{
 		CIDR:       "10.44.0.0/24",
@@ -34,11 +37,17 @@ func TestNftablesRulesetClampsMSS(t *testing.T) {
 		MTU:        1250,
 	})
 
-	assert.Contains(t, rules, `		ip saddr 10.44.0.0/24 tcp flags & (syn|rst) == syn tcp option maxseg size set 1210
-		ip saddr 10.44.0.0/24 ip daddr 0.0.0.0/0 accept
-		ip saddr 10.44.0.0/24 reject
-		ip6 saddr fd48:4c4:7aa9::/64 tcp flags & (syn|rst) == syn tcp option maxseg size set 1190
-`)
+	clamp := "tcp option maxseg size gt %d tcp option maxseg size set %d"
+	assert.Contains(t, rules, "ip saddr 10.44.0.0/24 tcp flags & (syn|rst) == syn "+fmt.Sprintf(clamp, 1210, 1210))
+	assert.Contains(t, rules, "ip6 saddr fd48:4c4:7aa9::/64 tcp flags & (syn|rst) == syn "+fmt.Sprintf(clamp, 1190, 1190))
+	// No assignment without its guard: an unguarded "set" would be a plain overwrite.
+	for _, rule := range strings.Split(rules, "\n") {
+		if strings.Contains(rule, "maxseg size set") {
+			assert.Contains(t, rule, "maxseg size gt", rule)
+		}
+	}
+	// The clamp is the first rule of the chain: nothing accepts the packet before it.
+	assert.Regexp(t, `policy accept;\n\t\tip saddr 10\.44\.0\.0/24 tcp flags & \(syn\|rst\) == syn tcp option maxseg size gt 1210`, rules)
 }
 
 // The ruleset is one table, deleted and written again on every rebuild, so a
@@ -56,7 +65,8 @@ func TestNftablesRulesetIsReplacedNotAccumulated(t *testing.T) {
 	assert.Contains(t, ruleset(t, bigger), "maxseg size set 1380")
 	assert.NotContains(t, ruleset(t, bigger), "maxseg size set 1210")
 
-	for _, mtu := range []int{0, 40} {
+	// Unset, and too small for the smallest MSS a stack accepts.
+	for _, mtu := range []int{0, 575} {
 		disabled := options
 		disabled.MTU = mtu
 		assert.NotContains(t, ruleset(t, disabled), "maxseg", "an MTU of %d leaves nothing to clamp", mtu)
