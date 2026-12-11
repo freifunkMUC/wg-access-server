@@ -150,6 +150,10 @@ func forwardingOptions(conf *config.AppConfig, vpn vpnAddressing, state devices.
 		Policies:        policies,
 		ServerAddresses: serverAddresses,
 		Firewall:        conf.VPN.Firewall,
+		// The tunnel the clients' segments have to fit: the answers are
+		// sized by the MSS a client advertises, which follows its own MTU,
+		// not this one.
+		MTU: conf.WireGuard.MTU,
 	}
 }
 

@@ -41,6 +41,14 @@ func nftablesRuleset(options ForwardingOptions) (string, error) {
 		// behind its device
 		clients := nftAddresses(append([]string{cidr}, f.routed...))
 
+		// The clients' MSS decides how large the answers come back, so
+		// it is lowered before anything that could accept the packet. The
+		// comparison makes that explicit: a client that already advertises
+		// less keeps its value.
+		if mss, ok := f.mssFor(options.MTU); ok {
+			forward = append(forward, fmt.Sprintf("%s saddr %s tcp flags & (syn|rst) == syn tcp option maxseg size gt %d tcp option maxseg size set %d", ip, clients, mss, mss))
+		}
+
 		// Answers from a network behind a device to a client that reached
 		// into it. Everything else from there is a client's own traffic.
 		if len(f.routed) > 0 {

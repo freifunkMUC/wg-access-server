@@ -1,6 +1,7 @@
 package network
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -95,6 +96,231 @@ func TestIPTablesRules(t *testing.T) {
 
 	// NAT66 is off, so nothing is masqueraded
 	assert.Equal(t, []string{"-A POSTROUTING -j WG_ACCESS_SERVER_POSTROUTING"}, rules(t, "ip6tables-save", "nat"))
+}
+
+// The MSS the clients advertise is clamped to what the tunnel carries, in a
+// table of its own at the mangle hook: the filter chain's accepts would keep
+// the rule from ever seeing the packet, and the answers would come back in
+// segments too large to survive the encapsulation.
+func TestIPTablesClampsMSS(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	err := ConfigureForwarding(ForwardingOptions{
+		Firewall:   FirewallIPTables,
+		CIDR:       "10.44.0.0/24",
+		CIDRv6:     "fd48:4c4:7aa9::/64",
+		NAT44:      true,
+		AllowedIPs: []string{"0.0.0.0/0"},
+		MTU:        1250,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{
+		"-A FORWARD -j WG_ACCESS_SERVER_MSS",
+		"-A WG_ACCESS_SERVER_MSS -s 10.44.0.0/24 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1210",
+	}, rules(t, "iptables-save", "mangle"))
+
+	// IPv6 headers are twenty bytes longer, so its MSS is that much smaller.
+	assert.Equal(t, []string{
+		"-A FORWARD -j WG_ACCESS_SERVER_MSS",
+		"-A WG_ACCESS_SERVER_MSS -s fd48:4c4:7aa9::/64 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1190",
+	}, rules(t, "ip6tables-save", "mangle"))
+}
+
+// Without an MTU nothing is clamped: the tunnel is the operator's business
+// then, and a wrong guess would only make the segments smaller than they have
+// to be.
+func TestIPTablesWithoutMTUDoesNotClamp(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	err := ConfigureForwarding(ForwardingOptions{
+		Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", AllowedIPs: []string{"0.0.0.0/0"},
+	})
+	require.NoError(t, err)
+
+	assert.Empty(t, rules(t, "iptables-save", "mangle"))
+}
+
+// The clamp is set up again whenever a routed network or a policy member
+// changes. A second rebuild must replace it, not add a second copy: two rules
+// would keep working, but the table would grow on every change.
+func TestIPTablesClampIsRebuiltInPlace(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	options := ForwardingOptions{
+		Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", AllowedIPs: []string{"0.0.0.0/0"}, MTU: 1250,
+	}
+	for range 3 {
+		require.NoError(t, ConfigureForwarding(options))
+	}
+
+	assert.Equal(t, []string{
+		"-A FORWARD -j WG_ACCESS_SERVER_MSS",
+		"-A WG_ACCESS_SERVER_MSS -s 10.44.0.0/24 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1210",
+	}, rules(t, "iptables-save", "mangle"))
+
+	// A changed MTU takes effect on the next rebuild, and the old value is
+	// gone rather than left next to it.
+	options.MTU = 1420
+	require.NoError(t, ConfigureForwarding(options))
+	assert.Equal(t, []string{
+		"-A FORWARD -j WG_ACCESS_SERVER_MSS",
+		"-A WG_ACCESS_SERVER_MSS -s 10.44.0.0/24 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1380",
+	}, rules(t, "iptables-save", "mangle"))
+}
+
+// The clamp does not outlive the configuration that asked for it: a rebuild
+// with the MTU unset, or with one too small for the smallest MSS a stack
+// accepts, has to take the chain and its jump away. Leaving them would keep
+// rewriting the MSS of clients the configuration no longer describes, and the
+// warning at startup would be the only trace of it.
+func TestIPTablesClampIsDroppedWhenNothingIsClamped(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	for _, mtu := range []int{0, 575} {
+		options := ForwardingOptions{
+			Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", AllowedIPs: []string{"0.0.0.0/0"}, MTU: 1250,
+		}
+		require.NoError(t, ConfigureForwarding(options))
+		require.NotEmpty(t, rules(t, "iptables-save", "mangle"))
+
+		options.MTU = mtu
+		require.NoError(t, ConfigureForwarding(options))
+		assert.Empty(t, rules(t, "iptables-save", "mangle"), "an MTU of %d leaves nothing to clamp", mtu)
+	}
+}
+
+// What an older start or a crash can leave behind - the chain with a stale
+// value, its jump already in place - must come back to exactly one rule with
+// the current value, and to nothing at all once the clamp is off.
+func TestIPTablesClampRepairsPartialState(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	sh(t, `
+		iptables -t mangle -N WG_ACCESS_SERVER_MSS
+		iptables -t mangle -A WG_ACCESS_SERVER_MSS -s 10.44.0.0/24 -p tcp -j TCPMSS --set-mss 700
+		iptables -t mangle -A FORWARD -j WG_ACCESS_SERVER_MSS
+	`)
+
+	options := ForwardingOptions{
+		Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", AllowedIPs: []string{"0.0.0.0/0"}, MTU: 1250,
+	}
+	require.NoError(t, ConfigureForwarding(options))
+	assert.Equal(t, []string{
+		"-A FORWARD -j WG_ACCESS_SERVER_MSS",
+		"-A WG_ACCESS_SERVER_MSS -s 10.44.0.0/24 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1210",
+	}, rules(t, "iptables-save", "mangle"))
+
+	options.MTU = 0
+	require.NoError(t, ConfigureForwarding(options))
+	assert.Empty(t, rules(t, "iptables-save", "mangle"))
+}
+
+// chains is a chainManager whose calls fail on demand: the errors the clamp's
+// removal has to report instead of mistaking them for "nothing to remove".
+type chains struct {
+	exists      bool
+	existsErr   error
+	deleteErr   error
+	deleteChain error
+}
+
+func (c chains) ChainExists(string, string) (bool, error) { return c.exists, c.existsErr }
+func (c chains) DeleteIfExists(string, string, ...string) error {
+	return c.deleteErr
+}
+func (c chains) ClearAndDeleteChain(string, string) error { return c.deleteChain }
+
+// The one state removeMSSChain cannot clean up - a jump whose chain is gone -
+// is one iptables does not let anybody create: a rule may not name a chain that
+// is not there, which is what makes the lookup enough to decide both.
+func TestIPTablesRefusesAJumpToAMissingChain(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	// Let the table exist, so that the jump is what has to fail.
+	sh(t, `iptables -t mangle -A FORWARD -j ACCEPT && iptables -t mangle -D FORWARD -j ACCEPT`)
+
+	out, err := exec.Command("iptables", "-t", "mangle", "-A", "FORWARD", "-j", mssChain).CombinedOutput()
+	require.Error(t, err, "iptables accepted a jump to a chain that does not exist")
+	t.Logf("iptables refused with: %s", strings.TrimSpace(string(out)))
+	assert.Empty(t, rules(t, "iptables-save", "mangle"))
+}
+
+func TestRemoveMSSChainErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		chains  chains
+		wantErr string
+	}{
+		{"no chain to remove", chains{exists: false}, ""},
+		{"the chain cannot be looked up", chains{existsErr: errors.New("xtables lock")}, "failed to look for"},
+		{"the jump cannot be removed", chains{exists: true, deleteErr: errors.New("busy")}, "failed to remove the jump"},
+		{"the chain cannot be removed", chains{exists: true, deleteChain: errors.New("referenced")}, "failed to remove WG_ACCESS_SERVER_MSS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := removeMSSChain(tc.chains)
+			if tc.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}
+
+// The clamp goes with the rest when the backend changes: the nftables ruleset
+// is written from scratch and knows nothing about an iptables chain, so the
+// chain has to go. Coming back sets it up again.
+func TestIPTablesClampFollowsTheBackend(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables", "nft") {
+		return
+	}
+
+	options := ForwardingOptions{
+		Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", AllowedIPs: []string{"0.0.0.0/0"}, MTU: 1250,
+	}
+	require.NoError(t, ConfigureForwarding(options))
+	require.NotEmpty(t, rules(t, "iptables-save", "mangle"))
+
+	options.Firewall = FirewallNftables
+	require.NoError(t, ConfigureForwarding(options))
+	assert.Empty(t, rules(t, "iptables-save", "mangle"))
+	assert.Empty(t, rules(t, "ip6tables-save", "mangle"))
+
+	options.Firewall = FirewallIPTables
+	require.NoError(t, ConfigureForwarding(options))
+	assert.NotEmpty(t, rules(t, "iptables-save", "mangle"))
+}
+
+// Switching to the other backend removes our rules, and the clamp is one of
+// them: a leftover rule would keep rewriting the MSS of clients the nftables
+// ruleset no longer serves.
+func TestIPTablesClampIsRemoved(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	err := ConfigureForwarding(ForwardingOptions{
+		Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", AllowedIPs: []string{"0.0.0.0/0"}, MTU: 1250,
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, rules(t, "iptables-save", "mangle"))
+
+	removeIPTables()
+	assert.Empty(t, rules(t, "iptables-save", "mangle"))
 }
 
 // Starting again replaces the rules of the previous start instead of adding
