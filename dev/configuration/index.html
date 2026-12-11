@@ -1073,7 +1073,7 @@ values would otherwise quietly win.</p>
 <td><code>wireguard.mtu</code></td>
 <td></td>
 <td><code>1420</code></td>
-<td>The maximum transmission unit (MTU) to be used on the server-side interface.</td>
+<td>The maximum transmission unit (MTU) to be used on the server-side interface. Must be 1-65535. The MSS of the clients' connections is clamped to it, so that answers fit the tunnel even when a client's own MTU is larger.</td>
 </tr>
 <tr>
 <td></td>
