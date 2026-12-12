@@ -169,14 +169,19 @@ wg-access-server sets up the rules that forward the clients' traffic to the netw
 `vpn.nat66`). `vpn.firewall` decides how:
 
 - **`iptables`** (default) - chains of its own, `WG_ACCESS_SERVER_FORWARD` and
-  `WG_ACCESS_SERVER_POSTROUTING`, for IPv4 and IPv6. The MSS clamp (`wireguard.mtu`) needs the
-  kernel module `xt_TCPMSS`; without it the server starts without the clamp and logs a warning.
+  `WG_ACCESS_SERVER_POSTROUTING`, for IPv4 and IPv6, and `WG_ACCESS_SERVER_MSS` in the mangle table
+  for the MSS clamp. The MSS clamp (`wireguard.mtu`) needs the kernel module `xt_TCPMSS`; without it
+  the server starts without the clamp and logs a warning.
 - **`nftables`** - one table of its own, `inet wg_access_server`, for IPv4 and IPv6. It is replaced
   as a whole on every start, in a single transaction, and uses native nftables only. Choose it on
   hosts that manage their firewall with `nft`, or whose kernel lacks the iptables compatibility
   modules: the iptables in the Docker image writes to nftables, too, but needs those modules for
   `REJECT` and `MASQUERADE`. Outside of Docker, it needs the `nft` command.
 - **`none`** - wg-access-server does not touch the firewall, for setups that manage it themselves.
+
+The MSS clamp needs the `TCPMSS` target. The `iptables` backend uses the kernel module `xt_TCPMSS`
+(`CONFIG_NETFILTER_XT_TARGET_TCPMSS`); only the userspace part of it ships with the `iptables`
+package. The `nftables` backend is not affected, as it has the target of its own.
 
 Both backends set up the same rules. Switching between `iptables` and `nftables` removes the rules
 of the other one, so no old reject keeps applying next to the new rules. `none` leaves any rules of
