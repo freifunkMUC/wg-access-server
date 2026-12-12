@@ -199,6 +199,46 @@ func TestIPTablesClampIsDroppedWhenNothingIsClamped(t *testing.T) {
 	}
 }
 
+// A network behind a device is that device's traffic, and its SYNs size its
+// answers just the same: the clamp has to cover it, or a client routing a LAN
+// through the tunnel would get oversized answers for everything on that LAN.
+func TestIPTablesClampCoversRoutedNetworks(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	require.NoError(t, ConfigureForwarding(ForwardingOptions{
+		Firewall: FirewallIPTables,
+		CIDR:     "10.44.0.0/24",
+		CIDRv6:   "fd48:4c4:7aa9::/64",
+		Routed:   []string{"192.168.5.0/24", "2001:db8:5::/48"},
+		MTU:      1250,
+	}))
+
+	assert.ElementsMatch(t, []string{
+		"-A WG_ACCESS_SERVER_MSS -s 10.44.0.0/24 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1210",
+		"-A WG_ACCESS_SERVER_MSS -s 192.168.5.0/24 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1210",
+	}, clampsFor(t, "iptables-save"))
+
+	assert.ElementsMatch(t, []string{
+		"-A WG_ACCESS_SERVER_MSS -s fd48:4c4:7aa9::/64 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1190",
+		"-A WG_ACCESS_SERVER_MSS -s 2001:db8:5::/48 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1190",
+	}, clampsFor(t, "ip6tables-save"))
+}
+
+// clampsFor returns the clamp rules of one address family, without the jump
+// into the chain that precedes them in the mangle table.
+func clampsFor(t *testing.T, save string) []string {
+	t.Helper()
+	var found []string
+	for _, rule := range rules(t, save, "mangle") {
+		if strings.Contains(rule, "--set-mss") {
+			found = append(found, rule)
+		}
+	}
+	return found
+}
+
 // What an older start or a crash can leave behind - the chain with a stale
 // value, its jump already in place - must come back to exactly one rule with
 // the current value, and to nothing at all once the clamp is off.
