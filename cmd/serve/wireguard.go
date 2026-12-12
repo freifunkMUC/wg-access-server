@@ -106,7 +106,14 @@ func (cmd *servecmd) startWireGuard(conf *config.AppConfig, vpn vpnAddressing) (
 
 	logrus.Infof("WireGuard VPN network is %s", network.StringJoinIPNets(vpn.ipv4, vpn.ipv6))
 
-	if err := network.ConfigureForwarding(forwardingOptions(conf, vpn, devices.FirewallState{})); err != nil {
+	// Said here and not in ConfigureForwarding: that runs again on every
+	// routed network and policy change, and the MTU does not change with them.
+	forwarding := forwardingOptions(conf, vpn, devices.FirewallState{})
+	for _, warning := range forwarding.MTUWarnings() {
+		logrus.Warn(warning)
+	}
+
+	if err := network.ConfigureForwarding(forwarding); err != nil {
 		return wg, stop, err
 	}
 

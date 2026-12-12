@@ -1,13 +1,43 @@
 package network
 
 import (
+	"bytes"
 	"net/netip"
 	"testing"
 
 	"github.com/coreos/go-iptables/iptables"
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// ConfigureForwarding runs again on every routed network and policy change,
+// and the MTU does not change with them: a warning logged there would repeat
+// on every rebuild. It belongs to the caller, which says it once at startup.
+func TestConfigureForwardingDoesNotLogTheMTU(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	var log bytes.Buffer
+	logger := logrus.New()
+	logger.Out = &log
+	previous := logrus.StandardLogger().Out
+	logrus.SetOutput(logger.Out)
+	defer logrus.SetOutput(previous)
+
+	// A tunnel far too small for any MSS: MTUWarnings has plenty to say.
+	options := ForwardingOptions{
+		Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", AllowedIPs: []string{"0.0.0.0/0"}, MTU: 400,
+	}
+	require.NotEmpty(t, options.MTUWarnings())
+	for range 3 {
+		require.NoError(t, ConfigureForwarding(options))
+	}
+
+	assert.NotContains(t, log.String(), "not clamping")
+	assert.NotContains(t, log.String(), "tunnel MTU")
+}
 
 // The MSS a client may advertise is what the tunnel carries minus the fixed
 // headers, as RFC 6691 prescribes. A tunnel that cannot carry the smallest MSS
@@ -64,18 +94,18 @@ func TestMTUWarnings(t *testing.T) {
 	}
 
 	// 600 is a poor IPv4 tunnel but not a broken one: the clamp is 560.
-	assert.Empty(t, v4(600).mtuWarnings())
-	assert.Empty(t, v4(1250).mtuWarnings())
+	assert.Empty(t, v4(600).MTUWarnings())
+	assert.Empty(t, v4(1250).MTUWarnings())
 
 	// Below the floor there is nothing to clamp to.
-	warnings := v4(575).mtuWarnings()
+	warnings := v4(575).MTUWarnings()
 	require.Len(t, warnings, 1)
 	assert.Contains(t, warnings[0], "not clamping the ip MSS")
 	assert.Contains(t, warnings[0], "536")
 
 	// IPv6 is required to carry 1280 unless the layer below fragments, and
 	// the clamp only fixes TCP. Below 1280 it still clamps.
-	warnings = v6(1250).mtuWarnings()
+	warnings = v6(1250).MTUWarnings()
 	require.Len(t, warnings, 1)
 	assert.Contains(t, warnings[0], "1280")
 	assert.Contains(t, warnings[0], "TCP only")
@@ -83,13 +113,13 @@ func TestMTUWarnings(t *testing.T) {
 	// One warning for the family, however many networks it has.
 	both := v4(1250)
 	both.CIDRv6 = "fd48:4c4:7aa9::/64"
-	assert.Len(t, both.mtuWarnings(), 1)
+	assert.Len(t, both.MTUWarnings(), 1)
 
 	// An IPv6 tunnel too small for any MSS says both things.
-	warnings = v6(595).mtuWarnings()
+	warnings = v6(595).MTUWarnings()
 	require.Len(t, warnings, 2)
 
-	assert.Empty(t, v4(0).mtuWarnings())
+	assert.Empty(t, v4(0).MTUWarnings())
 }
 
 // The boundaries are exact: the smallest MSS a stack accepts is still clamped
