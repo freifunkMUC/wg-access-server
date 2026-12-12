@@ -267,20 +267,30 @@ func TestIPTablesClampRepairsPartialState(t *testing.T) {
 	assert.Empty(t, rules(t, "iptables-save", "mangle"))
 }
 
-// chains is a chainManager whose calls fail on demand: the errors the clamp's
-// removal has to report instead of mistaking them for "nothing to remove".
+// chains is a chainManager whose calls fail on demand, and which remembers
+// the order they came in: the errors the clamp's removal has to report instead
+// of mistaking them for "nothing to remove", and the sequence it must keep -
+// a chain that is still jumped to cannot be deleted.
 type chains struct {
 	exists      bool
 	existsErr   error
 	deleteErr   error
 	deleteChain error
+	calls       []string
 }
 
-func (c chains) ChainExists(string, string) (bool, error) { return c.exists, c.existsErr }
-func (c chains) DeleteIfExists(string, string, ...string) error {
+func (c *chains) ChainExists(string, string) (bool, error) {
+	c.calls = append(c.calls, "exists")
+	return c.exists, c.existsErr
+}
+func (c *chains) DeleteIfExists(table, chain string, rulespec ...string) error {
+	c.calls = append(c.calls, "delete "+table+"/"+chain+" "+strings.Join(rulespec, " "))
 	return c.deleteErr
 }
-func (c chains) ClearAndDeleteChain(string, string) error { return c.deleteChain }
+func (c *chains) ClearAndDeleteChain(table, chain string) error {
+	c.calls = append(c.calls, "clear "+table+"/"+chain)
+	return c.deleteChain
+}
 
 // The one state removeMSSChain cannot clean up - a jump whose chain is gone -
 // is one iptables does not let anybody create: a rule may not name a chain that
@@ -311,7 +321,54 @@ func TestRemoveMSSChainErrors(t *testing.T) {
 		{"the chain cannot be removed", chains{exists: true, deleteChain: errors.New("referenced")}, "failed to remove WG_ACCESS_SERVER_MSS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := removeMSSChain(tc.chains)
+			err := removeMSSChain(&tc.chains)
+			if tc.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}
+
+// The removal goes in the only order iptables allows: the jump first, the chain
+// after it. Reversed, the chain would still be referenced and the removal would
+// fail - and a lookup that failed must stop the whole thing, not look like an
+// already-empty table.
+func TestRemoveMSSChainKeepsTheOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		chains  chains
+		want    []string
+		wantErr string
+	}{
+		{
+			name:   "the jump goes before the chain",
+			chains: chains{exists: true},
+			want:   []string{"exists", "delete mangle/FORWARD -j " + mssChain, "clear mangle/" + mssChain},
+		},
+		{
+			name:   "nothing is touched once the chain is found to be missing",
+			chains: chains{exists: false},
+			want:   []string{"exists"},
+		},
+		{
+			name:    "a failed lookup touches nothing",
+			chains:  chains{existsErr: errors.New("xtables lock")},
+			want:    []string{"exists"},
+			wantErr: "failed to look for",
+		},
+		{
+			name:    "a jump that cannot be removed stops before the chain",
+			chains:  chains{exists: true, deleteErr: errors.New("busy")},
+			want:    []string{"exists", "delete mangle/FORWARD -j " + mssChain},
+			wantErr: "failed to remove the jump",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := removeMSSChain(&tc.chains)
+			assert.Equal(t, tc.want, tc.chains.calls, "the calls made, in order")
 			if tc.wantErr == "" {
 				assert.NoError(t, err)
 				return
