@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/coreos/go-iptables/iptables"
 	"github.com/sirupsen/logrus"
@@ -414,9 +415,6 @@ func configureIPTablesFamily(options ForwardingOptions, f family) error {
 		{"filter", forwardChain, forward},
 		{"nat", postroutingChain, postrouting},
 	}
-	if len(mss) > 0 {
-		chains = append(chains, chainRules{"mangle", mssChain, mss})
-	}
 	if err := restoreChains(ipt.Proto(), chains); err != nil {
 		return err
 	}
@@ -427,12 +425,32 @@ func configureIPTablesFamily(options ForwardingOptions, f family) error {
 	if err := ipt.AppendUnique("nat", "POSTROUTING", "-j", postroutingChain); err != nil {
 		return fmt.Errorf("failed to append POSTROUTING rule to nat chain: %w", err)
 	}
-	if len(mss) > 0 {
-		if err := ipt.AppendUnique("mangle", "FORWARD", "-j", mssChain); err != nil {
-			return fmt.Errorf("failed to append FORWARD rule to mangle chain: %w", err)
-		}
-	} else if err := removeMSSChain(ipt); err != nil {
+	if len(mss) == 0 {
+		return removeMSSChain(ipt)
+	}
+	// Apart from the chains above: the clamp only helps clients with a
+	// larger MTU, and a kernel without the TCPMSS target must not keep the
+	// server from starting.
+	if err := setMSSChain(ipt, mss); err != nil {
+		clampWarning.Do(func() {
+			logrus.WithError(err).Warn("not clamping the MSS: connections of clients with a larger MTU may stall; the iptables backend needs the xt_TCPMSS kernel module")
+		})
+	}
+	return nil
+}
+
+// clampWarning says once that the clamp does not work: the rules are rebuilt
+// on every change, and the kernel stays the same.
+var clampWarning sync.Once
+
+// setMSSChain fills the chain of the clamp and sends the forwarded traffic
+// through it.
+func setMSSChain(ipt *iptables.IPTables, mss [][]string) error {
+	if err := restoreChains(ipt.Proto(), []chainRules{{"mangle", mssChain, mss}}); err != nil {
 		return err
+	}
+	if err := ipt.AppendUnique("mangle", "FORWARD", "-j", mssChain); err != nil {
+		return fmt.Errorf("failed to append FORWARD rule to mangle chain: %w", err)
 	}
 	return nil
 }
