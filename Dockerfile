@@ -1,5 +1,5 @@
 ### Build stage for the website frontend
-FROM --platform=$BUILDPLATFORM node:26.13.1-bookworm AS website
+FROM --platform=$BUILDPLATFORM node:26.13.1-trixie AS website
 WORKDIR /code
 COPY ./website/package.json ./
 COPY ./website/package-lock.json ./
