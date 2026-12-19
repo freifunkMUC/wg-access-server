@@ -69,7 +69,7 @@ Here's what you can configure:
 | `WG_WIREGUARD_PRIVATE_KEY`           | `--wireguard-private-key`           | `wireguard.privateKey`         | Yes      |                                              | The wireguard private key. This value is required and must be stable. If this value changes all devices must re-register.                                                                                                                                                     |
 | `WG_WIREGUARD_PRIVATE_KEY_FILE`      | `--wireguard-private-key-file`      |                                |          |                                              | Read the wireguard private key from a file, e.g. a Docker secret. Trailing line breaks are removed. Exclusive with `WG_WIREGUARD_PRIVATE_KEY` / `wireguard.privateKey`. An empty file is an error rather than a reason to generate a new key.                                 |
 | `WG_WIREGUARD_PORT`                  | `--wireguard-port`                  | `wireguard.port`               |          | `51820`                                      | The wireguard server port (udp)                                                                                                                                                                                                                                               |
-| `WG_WIREGUARD_MTU`                   | `--wireguard-mtu`                   | `wireguard.mtu`                |          | `1420`                                       | The maximum transmission unit (MTU) to be used on the server-side interface. Must be 1-65535. The MSS of the clients' connections is clamped to it, so that answers fit the tunnel even when a client's own MTU is larger.                                                                                                                                                                                                  |
+| `WG_WIREGUARD_MTU`                   | `--wireguard-mtu`                   | `wireguard.mtu`                |          | `1420`                                       | The maximum transmission unit (MTU) to be used on the server-side interface. Must be 1-65535. The MSS of the clients' connections is lowered to it, so that answers fit the tunnel even when a client's own MTU is larger. There is no separate switch for the clamp: it is on whenever this server sets up firewall rules, the embedded WireGuard is enabled, and the MTU leaves room for the smallest MSS (536). The clamp only ever lowers an MSS: a client that already advertises less keeps its value. At the default of 1420 it is 1380 for IPv4 and 1360 for IPv6, so a client on an ordinary 1500-byte link - which advertises 1460 - is brought down to 1380, by 80 bytes.                                                                                                                                                                                                  |
 |                                      |                                     | `wireguard.preUp`              |          |                                              | Shell commands run before the WireGuard interface is created. See [Lifecycle commands](#lifecycle-commands). Config file only.                                                                                                                                                |
 |                                      |                                     | `wireguard.postUp`             |          |                                              | Shell commands run after the interface is up and the firewall rules are in place. Config file only.                                                                                                                                                                          |
 |                                      |                                     | `wireguard.preDown`            |          |                                              | Shell commands run on shutdown while the interface still exists. Config file only.                                                                                                                                                                                           |
@@ -169,14 +169,21 @@ wg-access-server sets up the rules that forward the clients' traffic to the netw
 `vpn.nat66`). `vpn.firewall` decides how:
 
 - **`iptables`** (default) - chains of its own, `WG_ACCESS_SERVER_FORWARD` and
-  `WG_ACCESS_SERVER_POSTROUTING`, for IPv4 and IPv6. The MSS clamp (`wireguard.mtu`) needs the
-  kernel module `xt_TCPMSS`; without it the server starts without the clamp and logs a warning.
+  `WG_ACCESS_SERVER_POSTROUTING`, for IPv4 and IPv6, and `WG_ACCESS_SERVER_MSS` in the mangle table
+  for the MSS clamp. The MSS clamp (`wireguard.mtu`) needs the kernel module `xt_TCPMSS`; without it
+  the server starts without the clamp and logs a warning.
 - **`nftables`** - one table of its own, `inet wg_access_server`, for IPv4 and IPv6. It is replaced
   as a whole on every start, in a single transaction, and uses native nftables only. Choose it on
   hosts that manage their firewall with `nft`, or whose kernel lacks the iptables compatibility
   modules: the iptables in the Docker image writes to nftables, too, but needs those modules for
   `REJECT` and `MASQUERADE`. Outside of Docker, it needs the `nft` command.
 - **`none`** - wg-access-server does not touch the firewall, for setups that manage it themselves.
+
+The MSS clamp needs the `TCPMSS` target. The `iptables` backend uses the kernel module `xt_TCPMSS`
+(`CONFIG_NETFILTER_XT_TARGET_TCPMSS`); only the userspace part of it ships with the `iptables`
+package. This applies to `iptables-nft` as well, which is what the Docker image uses: it renders the
+target as `xt target "TCPMSS"` and goes through the same module. Only the `nftables` backend is not
+affected, as it has the target of its own.
 
 Both backends set up the same rules. Switching between `iptables` and `nftables` removes the rules
 of the other one, so no old reject keeps applying next to the new rules. `none` leaves any rules of

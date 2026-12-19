@@ -50,6 +50,27 @@ func TestNftablesRulesetClampsMSS(t *testing.T) {
 	assert.Regexp(t, `policy accept;\n\t\tip saddr 10\.44\.0\.0/24 tcp flags & \(syn\|rst\) == syn tcp option maxseg size gt 1210`, rules)
 }
 
+// A network behind a device is that device's traffic, and its SYNs size its
+// answers just the same: the clamp names it together with the VPN network, in
+// one rule and before anything that could accept the packet.
+func TestNftablesRulesetClampsRoutedNetworks(t *testing.T) {
+	rules := ruleset(t, ForwardingOptions{
+		CIDR:       "10.44.0.0/24",
+		CIDRv6:     "fd48:4c4:7aa9::/64",
+		AllowedIPs: []string{"0.0.0.0/0", "::/0"},
+		Routed:     []string{"192.168.5.0/24", "2001:db8:5::/48"},
+		MTU:        1250,
+	})
+
+	clamp := "tcp flags & (syn|rst) == syn tcp option maxseg size gt %d tcp option maxseg size set %d"
+	assert.Contains(t, rules, "ip saddr { 10.44.0.0/24, 192.168.5.0/24 } "+fmt.Sprintf(clamp, 1210, 1210))
+	assert.Contains(t, rules, "ip6 saddr { fd48:4c4:7aa9::/64, 2001:db8:5::/48 } "+fmt.Sprintf(clamp, 1190, 1190))
+
+	// One clamp per family, and it comes first.
+	assert.Equal(t, 2, strings.Count(rules, "maxseg size set"))
+	assert.Regexp(t, `(?s)chain forward \{.*?policy accept;\s+ip saddr \{ 10\.44\.0\.0/24, 192\.168\.5\.0/24 \} tcp flags`, rules)
+}
+
 // The ruleset is one table, deleted and written again on every rebuild, so a
 // rebuild accumulates nothing: the same options give the same ruleset, a new
 // MTU replaces the old value, and an MTU that cannot be clamped leaves no rule
