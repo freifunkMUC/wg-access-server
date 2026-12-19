@@ -42,6 +42,8 @@ func TestConfigFileIsReadInFull(t *testing.T) {
 		{"metrics user", conf.Metrics.BasicAuth.Username, "prom"},
 		{"metrics cap", conf.Metrics.MaxDeviceSeries, 500},
 		{"https port", conf.HTTPS.Port, 8443},
+		{"brand colour", conf.Branding.Colors.Primary, "#1b5e20"},
+		{"brand logo", conf.Branding.LogoFile, "/branding/logo.svg"},
 		{"oidc issuer", conf.Auth.OIDC.Issuer, "https://id.example.com/realms/demo"},
 		{"claim mappings", len(conf.Auth.OIDC.ClaimMapping), 2},
 		{"github teams", len(conf.Auth.Github.Teams), 1},

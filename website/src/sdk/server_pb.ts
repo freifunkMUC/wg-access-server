@@ -142,6 +142,7 @@ export declare namespace InfoRes {
 		apiTokenMaxLifetime?: googleProtobufDuration.Duration.AsObject,
 		userDisplayName: string,
 		userProvider: string,
+		branding?: Branding.AsObject,
 	}
 }
 
@@ -343,6 +344,14 @@ export class InfoRes extends jspb.Message {
 		(jspb.Message as any).setProto3StringField(this, 27, value);
 	}
 
+	getBranding(): Branding {
+		return jspb.Message.getWrapperField(this, Branding, 28);
+	}
+
+	setBranding(value?: Branding): void {
+		(jspb.Message as any).setWrapperField(this, 28, value);
+	}
+
 	serializeBinary(): Uint8Array {
 		const writer = new jspb.BinaryWriter();
 		InfoRes.serializeBinaryToWriter(this, writer);
@@ -378,6 +387,7 @@ export class InfoRes extends jspb.Message {
 			apiTokenMaxLifetime: (f = this.getApiTokenMaxLifetime()) && f.toObject(),
 			userDisplayName: this.getUserDisplayName(),
 			userProvider: this.getUserProvider(),
+			branding: (f = this.getBranding()) && f.toObject(),
 		};
 	}
 
@@ -485,6 +495,10 @@ export class InfoRes extends jspb.Message {
 		const field27 = message.getUserProvider();
 		if (field27.length > 0) {
 			writer.writeString(27, field27);
+		}
+		const field28 = message.getBranding();
+		if (field28 != null) {
+			writer.writeMessage(28, field28, Branding.serializeBinaryToWriter);
 		}
 	}
 
@@ -609,6 +623,116 @@ export class InfoRes extends jspb.Message {
 				const field27 = reader.readString()
 				message.setUserProvider(field27);
 				break;
+			case 28:
+				const field28 = new Branding();
+				reader.readMessage(field28, Branding.deserializeBinaryFromReader);
+				message.setBranding(field28);
+				break;
+			default:
+				reader.skipField();
+				break;
+			}
+		}
+		return message;
+	}
+
+}
+export declare namespace Branding {
+	export type AsObject = {
+		primaryColor: string,
+		secondaryColor: string,
+		logoUrl: string,
+	}
+}
+
+export class Branding extends jspb.Message {
+
+	private static repeatedFields_ = [
+		
+	];
+
+	constructor(data?: jspb.Message.MessageArray) {
+		super();
+		jspb.Message.initialize(this, data || [], 0, -1, Branding.repeatedFields_, null);
+	}
+
+
+	getPrimaryColor(): string {return jspb.Message.getFieldWithDefault(this, 1, "");
+	}
+
+	setPrimaryColor(value: string): void {
+		(jspb.Message as any).setProto3StringField(this, 1, value);
+	}
+
+	getSecondaryColor(): string {return jspb.Message.getFieldWithDefault(this, 2, "");
+	}
+
+	setSecondaryColor(value: string): void {
+		(jspb.Message as any).setProto3StringField(this, 2, value);
+	}
+
+	getLogoUrl(): string {return jspb.Message.getFieldWithDefault(this, 3, "");
+	}
+
+	setLogoUrl(value: string): void {
+		(jspb.Message as any).setProto3StringField(this, 3, value);
+	}
+
+	serializeBinary(): Uint8Array {
+		const writer = new jspb.BinaryWriter();
+		Branding.serializeBinaryToWriter(this, writer);
+		return writer.getResultBuffer();
+	}
+
+	toObject(): Branding.AsObject {
+		let f: any;
+		return {
+			primaryColor: this.getPrimaryColor(),
+			secondaryColor: this.getSecondaryColor(),
+			logoUrl: this.getLogoUrl(),
+		};
+	}
+
+	static serializeBinaryToWriter(message: Branding, writer: jspb.BinaryWriter): void {
+		const field1 = message.getPrimaryColor();
+		if (field1.length > 0) {
+			writer.writeString(1, field1);
+		}
+		const field2 = message.getSecondaryColor();
+		if (field2.length > 0) {
+			writer.writeString(2, field2);
+		}
+		const field3 = message.getLogoUrl();
+		if (field3.length > 0) {
+			writer.writeString(3, field3);
+		}
+	}
+
+	static deserializeBinary(bytes: Uint8Array): Branding {
+		var reader = new jspb.BinaryReader(bytes);
+		var message = new Branding();
+		return Branding.deserializeBinaryFromReader(message, reader);
+	}
+
+	static deserializeBinaryFromReader(message: Branding, reader: jspb.BinaryReader): Branding {
+		while (reader.nextField()) {
+			if (reader.isEndGroup()) {
+				break;
+			}
+			const field = reader.getFieldNumber();
+			switch (field) {
+			case 1:
+				const field1 = reader.readString()
+				message.setPrimaryColor(field1);
+				break;
+			case 2:
+				const field2 = reader.readString()
+				message.setSecondaryColor(field2);
+				break;
+			case 3:
+				const field3 = reader.readString()
+				message.setLogoUrl(field3);
+				break;
 			default:
 				reader.skipField();
 				break;
@@ -659,6 +783,7 @@ function InfoResFromObject(obj: InfoRes.AsObject | undefined): InfoRes | undefin
 	message.setApiTokenMaxLifetime(DurationFromObject(obj.apiTokenMaxLifetime));
 	message.setUserDisplayName(obj.userDisplayName);
 	message.setUserProvider(obj.userProvider);
+	message.setBranding(BrandingFromObject(obj.branding));
 	return message;
 }
 
@@ -688,6 +813,17 @@ function BuildInfoFromObject(obj: buildinfo.BuildInfo.AsObject | undefined): bui
 	const message = new buildinfo.BuildInfo();
 	message.setVersion(obj.version);
 	message.setCommit(obj.commit);
+	return message;
+}
+
+function BrandingFromObject(obj: Branding.AsObject | undefined): Branding | undefined {
+	if (obj === undefined) {
+		return undefined;
+	}
+	const message = new Branding();
+	message.setPrimaryColor(obj.primaryColor);
+	message.setSecondaryColor(obj.secondaryColor);
+	message.setLogoUrl(obj.logoUrl);
 	return message;
 }
 

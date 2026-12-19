@@ -12,6 +12,7 @@ import (
 	"github.com/freifunkMUC/wg-access-server/buildinfo"
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authconfig"
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
+	"github.com/freifunkMUC/wg-access-server/internal/branding"
 	"github.com/freifunkMUC/wg-access-server/internal/config"
 	"github.com/freifunkMUC/wg-access-server/internal/devices"
 	"github.com/freifunkMUC/wg-access-server/internal/network"
@@ -21,7 +22,9 @@ import (
 
 type ServerService struct {
 	Config *config.AppConfig
-	Wg     wgembed.WireGuardInterface
+	// Branding is the configured look of the web UI, nil for the default one.
+	Branding *branding.Branding
+	Wg       wgembed.WireGuardInterface
 	// DeviceManager is where the networks routed through devices come from.
 	// They belong in the client configurations: a client that tunnels only
 	// what it is told to would otherwise never send anything to a site
@@ -110,7 +113,20 @@ func (s *ServerService) Info(ctx context.Context, _ *connect.Request[proto.InfoR
 		Passkeys:                        passkeyCount(s.Passkeys, user.Subject),
 		UserDisplayName:                 user.Name,
 		UserProvider:                    user.Provider,
+		Branding:                        brandingInfo(s.Branding),
 	}), nil
+}
+
+// brandingInfo is the configured look, unset for the default one.
+func brandingInfo(look *branding.Branding) *proto.Branding {
+	if look == nil || (look.PrimaryColor == "" && look.LogoURL() == "") {
+		return nil
+	}
+	return &proto.Branding{
+		PrimaryColor:   look.PrimaryColor,
+		SecondaryColor: look.SecondaryColor,
+		LogoUrl:        look.LogoURL(),
+	}
 }
 
 // apiTokenMaxLifetime is the cap on API tokens, unset for none.

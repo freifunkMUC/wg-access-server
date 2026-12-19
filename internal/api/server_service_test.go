@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
+	"github.com/freifunkMUC/wg-access-server/internal/branding"
 	"github.com/freifunkMUC/wg-access-server/internal/config"
 	"github.com/freifunkMUC/wg-access-server/proto/proto"
 )
@@ -43,5 +44,24 @@ func TestInfoLeavesAMissingDisplayNameEmpty(t *testing.T) {
 
 	if info.UserDisplayName != "" || info.Subject != "bob" {
 		t.Errorf("display name %q, subject %q: want empty and bob", info.UserDisplayName, info.Subject)
+	}
+}
+
+func TestInfoCarriesTheBranding(t *testing.T) {
+	for _, tc := range []struct {
+		colors config.BrandingColors
+		want   *proto.Branding
+	}{
+		{config.BrandingColors{}, nil},
+		{config.BrandingColors{Primary: "#1b5e20"}, &proto.Branding{PrimaryColor: "#1b5e20", SecondaryColor: "#1b5e20"}},
+	} {
+		look, err := branding.Load(config.BrandingConfig{Colors: tc.colors})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := brandingInfo(look); got.GetPrimaryColor() != tc.want.GetPrimaryColor() ||
+			got.GetSecondaryColor() != tc.want.GetSecondaryColor() || (got == nil) != (tc.want == nil) {
+			t.Errorf("%+v: got %v, want %v", tc.colors, got, tc.want)
+		}
 	}
 }

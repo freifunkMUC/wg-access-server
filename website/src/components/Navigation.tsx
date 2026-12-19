@@ -43,7 +43,17 @@ export default observer(function Navigation() {
       <Toolbar>
         <Title variant="h6" noWrap>
           <Link to="/" color="inherit" underline="none" component={NavLink}>
-            <VpnKey /> wg-access-server
+            {AppState.info?.branding?.logoUrl ? (
+              <Box
+                component="img"
+                src={AppState.info.branding.logoUrl}
+                alt=""
+                sx={{ height: 32, maxWidth: 160, objectFit: 'contain', verticalAlign: 'middle', mr: 0.5 }}
+              />
+            ) : (
+              <VpnKey />
+            )}{' '}
+            wg-access-server
           </Link>
           {AppState.info?.isAdmin && (
             <Chip

@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/freifunkMUC/wg-access-server/internal/apitokens"
+	"github.com/freifunkMUC/wg-access-server/internal/branding"
 	"github.com/freifunkMUC/wg-access-server/internal/config"
 	"github.com/freifunkMUC/wg-access-server/internal/devices"
 	"github.com/freifunkMUC/wg-access-server/internal/traces"
@@ -26,6 +27,7 @@ const maxRequestBytes = 1 << 20
 
 type Services struct {
 	Config        *config.AppConfig
+	Branding      *branding.Branding
 	DeviceManager *devices.DeviceManager
 	Tokens        *apitokens.Manager
 	Sessions      *websessions.Manager
@@ -72,6 +74,7 @@ func Router(deps *Services) http.Handler {
 		func() (string, http.Handler) {
 			return protoconnect.NewServerHandler(&ServerService{
 				Config:         deps.Config,
+				Branding:       deps.Branding,
 				Wg:             deps.Wg,
 				DeviceManager:  deps.DeviceManager,
 				PasswordChange: deps.Passwords != nil,

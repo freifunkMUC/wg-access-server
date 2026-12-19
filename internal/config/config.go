@@ -110,6 +110,28 @@ type AppConfig struct {
 	Auth authconfig.AuthConfig `yaml:"auth"`
 	// HTTPS configuration
 	HTTPS HTTPSConfig `yaml:"https"`
+	// Branding adapts the colours and the logo of the web UI.
+	Branding BrandingConfig `yaml:"branding"`
+}
+
+// BrandingConfig adapts the look of the web UI. It is only read from the
+// config file. The footer naming the developers is not part of it.
+type BrandingConfig struct {
+	Colors BrandingColors `yaml:"colors"`
+	// LogoFile is the path to a PNG, WebP or SVG image of at most 256 KiB,
+	// shown instead of the key. It is read once, at the start.
+	// Empty by default.
+	LogoFile string `yaml:"logoFile"`
+}
+
+// BrandingColors are written as "#rrggbb".
+type BrandingColors struct {
+	// Primary is the colour of the bar and the buttons, as "#rrggbb".
+	// Empty by default, which keeps the colours of wg-access-server.
+	Primary string `yaml:"primary"`
+	// Secondary is the colour of the less important buttons.
+	// Defaults to Primary, if that is set.
+	Secondary string `yaml:"secondary"`
 }
 
 type WireGuardConfig struct {

@@ -56,7 +56,7 @@ export const App = observer(function App() {
 
   return (
     <Router>
-      <ThemeProvider theme={appTheme(AppState.darkMode)}>
+      <ThemeProvider theme={appTheme(AppState.darkMode, AppState.info?.branding)}>
         <CssBaseline />
         <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
           <Navigation />
