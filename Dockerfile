@@ -29,10 +29,10 @@ RUN go build -o wg-access-server
 
 ### Server
 FROM alpine:3.24.4
-# Upgrade what the base image still ships outdated (busybox CVEs fixed in r35);
-# the minimum version also renews a cached layer. Remove once the pinned base
-# image has caught up.
-RUN apk upgrade --no-cache && apk add --no-cache "busybox>=1.37.0-r35" ca-certificates iptables ip6tables nftables wireguard-tools curl openssl
+# Upgrade what the base image still ships outdated (busybox CVEs, fixed in r35).
+# The minimum version only renews a cached layer: r32 is what every platform has,
+# newer ones are taken where available. Remove once the base image has caught up.
+RUN apk upgrade --no-cache && apk add --no-cache "busybox>=1.37.0-r32" ca-certificates iptables ip6tables nftables wireguard-tools curl openssl
 ENV WG_CONFIG="/config.yaml"
 # An empty config file at the path above, so that the server starts on its
 # defaults and the environment variables when no config file is mounted over
