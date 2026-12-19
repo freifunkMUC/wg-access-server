@@ -106,12 +106,8 @@ func (cmd *servecmd) startWireGuard(conf *config.AppConfig, vpn vpnAddressing) (
 
 	logrus.Infof("WireGuard VPN network is %s", network.StringJoinIPNets(vpn.ipv4, vpn.ipv6))
 
-	// Said here and not in ConfigureForwarding: that runs again on every
-	// routed network and policy change, and the MTU does not change with them.
 	forwarding := forwardingOptions(conf, vpn, devices.FirewallState{})
-	for _, warning := range forwarding.MTUWarnings() {
-		logrus.Warn(warning)
-	}
+	warnTunnelMTU(forwarding)
 
 	if err := network.ConfigureForwarding(forwarding); err != nil {
 		return wg, stop, err
@@ -121,6 +117,19 @@ func (cmd *servecmd) startWireGuard(conf *config.AppConfig, vpn vpnAddressing) (
 		logrus.Fatal(err)
 	}
 	return wg, stop, nil
+}
+
+// warnTunnelMTU says what the tunnel MTU cannot carry. It runs once, when the
+// interface comes up, and not in ConfigureForwarding: that runs again on every
+// routed network and policy change, and the MTU does not change with them.
+// With no firewall of ours there is nothing that could clamp, so nothing is said.
+func warnTunnelMTU(options network.ForwardingOptions) {
+	if options.Firewall == network.FirewallNone {
+		return
+	}
+	for _, warning := range options.MTUWarnings() {
+		logrus.Warn(warning)
+	}
 }
 
 // forwardingOptions describes the firewall rules for the clients: what the

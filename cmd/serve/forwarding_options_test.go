@@ -3,6 +3,9 @@ package serve
 import (
 	"testing"
 
+	"github.com/sirupsen/logrus"
+	logrustest "github.com/sirupsen/logrus/hooks/test"
+
 	"github.com/freifunkMUC/wg-access-server/internal/config"
 	"github.com/freifunkMUC/wg-access-server/internal/devices"
 	"github.com/freifunkMUC/wg-access-server/internal/network"
@@ -67,5 +70,37 @@ func TestForwardingOptionsNameTheServerAddress(t *testing.T) {
 		if got.ServerAddresses[i] != address {
 			t.Errorf("ServerAddresses[%d] = %q, want %q", i, got.ServerAddresses[i], address)
 		}
+	}
+}
+
+// The MTU warnings are said once, by the caller, and only when there is a
+// firewall of ours: with vpn.firewall none nothing clamps, so "not clamping"
+// would be a warning about something that was never going to happen.
+func TestWarnTunnelMTU(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		firewall string
+		mtu      int
+		want     int // warnings expected
+	}{
+		{"a tunnel too small for any MSS is reported", network.FirewallIPTables, 400, 1},
+		{"a working tunnel is not reported", network.FirewallIPTables, 1250, 0},
+		{"nothing is said with no firewall at all", network.FirewallNone, 400, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conf := &config.AppConfig{}
+			conf.VPN.CIDR = "10.44.0.0/24"
+			conf.VPN.Firewall = tc.firewall
+			conf.WireGuard.MTU = tc.mtu
+
+			hook := logrustest.NewLocal(logrus.StandardLogger())
+			defer hook.Reset()
+
+			warnTunnelMTU(forwardingOptions(conf, vpnAddresses(conf), devices.FirewallState{}))
+
+			if got := len(warnings(hook)); got != tc.want {
+				t.Errorf("%d warnings, want %d: %v", got, tc.want, warnings(hook))
+			}
+		})
 	}
 }
