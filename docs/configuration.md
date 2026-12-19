@@ -96,6 +96,9 @@ Here's what you can configure:
 | `WG_HTTPS_KEY_FILE`                  | `--https-key-file`                  | `https.keyFile`                |          | `/data/wg-access-server.key`                 | Path to the TLS private key file. If the file does not exist, it is generated together with the self-signed certificate.                                                                                                                                                                               |
 | `WG_HTTPS_PORT`                      | `--https-port`                      | `https.port`                   |          | 8443                                         | Port for HTTPS server.                                                                                                                                                                                                                                                        |
 | `WG_HTTPS_HOST`                      | `--https-host`                      | `https.host`                   |          | ``  (listen all hosts)                       | Hostname or IP address to bind the HTTPS server to. If left empty, the HTTPS server will listen on all IP addresses on all available network interfaces.                                                                                                                      |
+|                                      |                                     | `branding.colors.primary`      |          |                                              | Main colour of the web UI as `#rrggbb`. See [Branding](#branding). Config file only. |
+|                                      |                                     | `branding.colors.secondary`    |          |                                              | Second colour of the web UI. Defaults to the main one. Config file only. |
+|                                      |                                     | `branding.logoFile`            |          |                                              | Path to a logo for the web UI. Config file only. |
 
 ## Access policies
 
@@ -209,6 +212,30 @@ These commands run as the user the server runs as, which is root in most deploym
 therefore **only be set in the config file**, never through a flag or an environment variable, and
 wg-access-server refuses to run them - and refuses to start - unless the config file is writable by
 its owner alone and owned either by root or by the user running the server.
+
+## Branding
+
+The web UI and the sign-in pages can have your colours and your logo. These settings are only read
+from the config file:
+
+```yaml
+branding:
+  colors:
+    primary: "#1b5e20"   # the bar and the buttons
+    secondary: "#4e342e" # the less important buttons, default: the primary colour
+  logoFile: /branding/logo.svg
+```
+
+- Colours are written as `#rrggbb`, in quotes: without them YAML takes the `#` for a comment and the
+  setting is empty. There is one pair for light and dark mode: in dark mode they are
+  made lighter where text would be hard to read. A colour that is hard to read on white is only
+  reported in the log.
+- The logo is a PNG, WebP or SVG image of at most 256 KiB. It replaces the key next to the name and
+  is read once, when the server starts. In a container, mount it.
+- Anybody who can reach the web UI can load the colours and the logo, also without signing in.
+- A mistake in these settings keeps the server from starting.
+
+The footer that names the developers and links to the source is always shown.
 
 ## The Config File (config.yaml)
 

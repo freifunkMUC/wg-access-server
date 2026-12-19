@@ -26,7 +26,7 @@ export function present<T>(content: (close: (result: T) => void) => React.ReactN
 }
 
 export function confirm(msg: string): Promise<boolean> {
-  const darkLightTheme = appTheme(AppState.darkMode);
+  const darkLightTheme = appTheme(AppState.darkMode, AppState.info?.branding);
 
   return present<boolean>((close) => (
     <ThemeProvider theme={darkLightTheme}>
@@ -53,7 +53,7 @@ export function confirm(msg: string): Promise<boolean> {
  * is cancelled or nothing was entered.
  */
 export function prompt(msg: string, initialValue = ''): Promise<string | null> {
-  const darkLightTheme = appTheme(AppState.darkMode);
+  const darkLightTheme = appTheme(AppState.darkMode, AppState.info?.branding);
 
   return present<string | null>((close) => {
     let value = initialValue;

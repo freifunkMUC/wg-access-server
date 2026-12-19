@@ -64,4 +64,14 @@ message InfoRes {
   // the configured name of the provider this session signed in with, e.g.
   // "simple" or the name of an OIDC provider
   string user_provider = 27;
+  // the configured look of the web UI, unset for the default one
+  Branding branding = 28;
+}
+
+message Branding {
+  // "#rrggbb", both or none of the two
+  string primary_color = 1;
+  string secondary_color = 2;
+  // path on this server, empty without a logo
+  string logo_url = 3;
 }

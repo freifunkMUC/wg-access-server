@@ -91,6 +91,15 @@ func TestSimpleAuthPageLinksBackOnlyWhenThereIsSomewhereToGo(t *testing.T) {
 
 // Both sign-in pages carry the footer and an icon of their own: the web UI's
 // favicon is behind the sign-in, so a signed out browser cannot load it.
+// The configured colours come after the shared styles, which they override.
+func TestConfiguredColoursComeLast(t *testing.T) {
+	page := render(t)
+	link := strings.Index(page, `<link rel="stylesheet" href="/branding/style.css">`)
+	if link < strings.Index(page, "</style>") {
+		t.Error("the stylesheet with the configured colours is missing or comes too early")
+	}
+}
+
 func TestPagesHaveFooterAndIcon(t *testing.T) {
 	var simple strings.Builder
 	if err := RenderSimpleAuthPage(&simple, SimpleAuthPage{PostURL: "/signin/simpleauth"}); err != nil {

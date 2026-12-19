@@ -58,6 +58,11 @@ https:
   keyFile: /data/key.pem
   port: 8443
   host: "0.0.0.0"
+branding:
+  colors:
+    primary: "#1b5e20"
+    secondary: "#4e342e"
+  logoFile: /branding/logo.svg
 auth:
   sessionStore:
     secret: "<thirty two bytes of secret here>"

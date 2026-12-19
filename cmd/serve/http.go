@@ -23,6 +23,7 @@ import (
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authconfig"
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authruntime"
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
+	"github.com/freifunkMUC/wg-access-server/internal/branding"
 	"github.com/freifunkMUC/wg-access-server/internal/config"
 	"github.com/freifunkMUC/wg-access-server/internal/devices"
 	"github.com/freifunkMUC/wg-access-server/internal/metrics"
@@ -189,7 +190,7 @@ func sameProvider(a string, b string) bool {
 	return a == b || (authconfig.HasPassword(a) && authconfig.HasPassword(b))
 }
 
-func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, storageBackend storage.Storage, wg wgembed.WireGuardInterface, browserSessions *websessions.Manager) (http.Handler, error) {
+func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, storageBackend storage.Storage, wg wgembed.WireGuardInterface, browserSessions *websessions.Manager, look *branding.Branding) (http.Handler, error) {
 	router := mux.NewRouter()
 	// First of all, so that everything after it - the traces, the audit
 	// trail, the sign-in log, the sessions somebody sees of their own -
@@ -216,6 +217,9 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 
 	// Health check endpoint
 	router.PathPrefix("/health").Handler(web.HealthEndpoint(deviceManager))
+
+	// The configured colours and logo, for the sign-in pages as well
+	look.RegisterRoutes(router)
 
 	// Prometheus metrics endpoint (optionally basic-auth protected)
 	router.Path("/metrics").Handler(metrics.Endpoint(&metrics.Deps{
@@ -275,6 +279,7 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 
 	apiServices := &api.Services{
 		Config:        conf,
+		Branding:      look,
 		DeviceManager: deviceManager,
 		Tokens:        tokens,
 		Sessions:      browserSessions,

@@ -11,6 +11,7 @@ import (
 
 	"github.com/freifunkMUC/wg-access-server/buildinfo"
 	"github.com/freifunkMUC/wg-access-server/internal/authnz"
+	"github.com/freifunkMUC/wg-access-server/internal/branding"
 	"github.com/freifunkMUC/wg-access-server/internal/devices"
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
 	"github.com/freifunkMUC/wg-access-server/internal/websessions"
@@ -32,6 +33,12 @@ func (cmd *servecmd) Run() {
 
 	// Software banner
 	logrus.Infof("+++ wg-access-server %s (%s)", buildinfo.Version(), buildinfo.ShortCommitHash())
+
+	// Before anything is set up: a typo here should not leave half a server
+	look, err := branding.Load(conf.Branding)
+	if err != nil {
+		logrus.Fatal(err)
+	}
 
 	vpn := vpnAddresses(conf)
 
@@ -86,7 +93,7 @@ func (cmd *servecmd) Run() {
 	browserSessions := websessions.New(storageBackend, maxAge)
 	browserSessions.StartCleanup(backgroundCtx)
 
-	handler, err := newRouter(conf, deviceManager, storageBackend, wg, browserSessions)
+	handler, err := newRouter(conf, deviceManager, storageBackend, wg, browserSessions, look)
 	if err != nil {
 		logrus.Error(err)
 		return

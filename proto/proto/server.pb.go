@@ -101,7 +101,9 @@ type InfoRes struct {
 	UserDisplayName string `protobuf:"bytes,26,opt,name=user_display_name,json=userDisplayName,proto3" json:"user_display_name,omitempty"`
 	// the configured name of the provider this session signed in with, e.g.
 	// "simple" or the name of an OIDC provider
-	UserProvider  string `protobuf:"bytes,27,opt,name=user_provider,json=userProvider,proto3" json:"user_provider,omitempty"`
+	UserProvider string `protobuf:"bytes,27,opt,name=user_provider,json=userProvider,proto3" json:"user_provider,omitempty"`
+	// the configured look of the web UI, unset for the default one
+	Branding      *Branding `protobuf:"bytes,28,opt,name=branding,proto3" json:"branding,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -318,12 +320,81 @@ func (x *InfoRes) GetUserProvider() string {
 	return ""
 }
 
+func (x *InfoRes) GetBranding() *Branding {
+	if x != nil {
+		return x.Branding
+	}
+	return nil
+}
+
+type Branding struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "#rrggbb", both or none of the two
+	PrimaryColor   string `protobuf:"bytes,1,opt,name=primary_color,json=primaryColor,proto3" json:"primary_color,omitempty"`
+	SecondaryColor string `protobuf:"bytes,2,opt,name=secondary_color,json=secondaryColor,proto3" json:"secondary_color,omitempty"`
+	// path on this server, empty without a logo
+	LogoUrl       string `protobuf:"bytes,3,opt,name=logo_url,json=logoUrl,proto3" json:"logo_url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Branding) Reset() {
+	*x = Branding{}
+	mi := &file_server_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Branding) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Branding) ProtoMessage() {}
+
+func (x *Branding) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Branding.ProtoReflect.Descriptor instead.
+func (*Branding) Descriptor() ([]byte, []int) {
+	return file_server_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Branding) GetPrimaryColor() string {
+	if x != nil {
+		return x.PrimaryColor
+	}
+	return ""
+}
+
+func (x *Branding) GetSecondaryColor() string {
+	if x != nil {
+		return x.SecondaryColor
+	}
+	return ""
+}
+
+func (x *Branding) GetLogoUrl() string {
+	if x != nil {
+		return x.LogoUrl
+	}
+	return ""
+}
+
 var File_server_proto protoreflect.FileDescriptor
 
 const file_server_proto_rawDesc = "" +
 	"\n" +
 	"\fserver.proto\x12\x05proto\x1a\x1egoogle/protobuf/wrappers.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x0fbuildinfo.proto\"\t\n" +
-	"\aInfoReq\"\xc3\t\n" +
+	"\aInfoReq\"\xf0\t\n" +
 	"\aInfoRes\x12\x1d\n" +
 	"\n" +
 	"public_key\x18\x01 \x01(\tR\tpublicKey\x120\n" +
@@ -356,7 +427,12 @@ const file_server_proto_rawDesc = "" +
 	"\bpasskeys\x18\x18 \x01(\x05R\bpasskeys\x12N\n" +
 	"\x16api_token_max_lifetime\x18\x19 \x01(\v2\x19.google.protobuf.DurationR\x13apiTokenMaxLifetime\x12*\n" +
 	"\x11user_display_name\x18\x1a \x01(\tR\x0fuserDisplayName\x12#\n" +
-	"\ruser_provider\x18\x1b \x01(\tR\fuserProviderJ\x04\b\x04\x10\x05R\vhost_vpn_ip22\n" +
+	"\ruser_provider\x18\x1b \x01(\tR\fuserProvider\x12+\n" +
+	"\bbranding\x18\x1c \x01(\v2\x0f.proto.BrandingR\bbrandingJ\x04\b\x04\x10\x05R\vhost_vpn_ip\"s\n" +
+	"\bBranding\x12#\n" +
+	"\rprimary_color\x18\x01 \x01(\tR\fprimaryColor\x12'\n" +
+	"\x0fsecondary_color\x18\x02 \x01(\tR\x0esecondaryColor\x12\x19\n" +
+	"\blogo_url\x18\x03 \x01(\tR\alogoUrl22\n" +
 	"\x06Server\x12(\n" +
 	"\x04Info\x12\x0e.proto.InfoReq\x1a\x0e.proto.InfoRes\"\x00B5Z3github.com/freifunkMUC/wg-access-server/proto/protob\x06proto3"
 
@@ -372,26 +448,28 @@ func file_server_proto_rawDescGZIP() []byte {
 	return file_server_proto_rawDescData
 }
 
-var file_server_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_server_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_server_proto_goTypes = []any{
 	(*InfoReq)(nil),                // 0: proto.InfoReq
 	(*InfoRes)(nil),                // 1: proto.InfoRes
-	(*wrapperspb.StringValue)(nil), // 2: google.protobuf.StringValue
-	(*durationpb.Duration)(nil),    // 3: google.protobuf.Duration
-	(*BuildInfo)(nil),              // 4: proto.BuildInfo
+	(*Branding)(nil),               // 2: proto.Branding
+	(*wrapperspb.StringValue)(nil), // 3: google.protobuf.StringValue
+	(*durationpb.Duration)(nil),    // 4: google.protobuf.Duration
+	(*BuildInfo)(nil),              // 5: proto.BuildInfo
 }
 var file_server_proto_depIdxs = []int32{
-	2, // 0: proto.InfoRes.host:type_name -> google.protobuf.StringValue
-	3, // 1: proto.InfoRes.inactive_device_grace_period:type_name -> google.protobuf.Duration
-	4, // 2: proto.InfoRes.build_info:type_name -> proto.BuildInfo
-	3, // 3: proto.InfoRes.api_token_max_lifetime:type_name -> google.protobuf.Duration
-	0, // 4: proto.Server.Info:input_type -> proto.InfoReq
-	1, // 5: proto.Server.Info:output_type -> proto.InfoRes
-	5, // [5:6] is the sub-list for method output_type
-	4, // [4:5] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	3, // 0: proto.InfoRes.host:type_name -> google.protobuf.StringValue
+	4, // 1: proto.InfoRes.inactive_device_grace_period:type_name -> google.protobuf.Duration
+	5, // 2: proto.InfoRes.build_info:type_name -> proto.BuildInfo
+	4, // 3: proto.InfoRes.api_token_max_lifetime:type_name -> google.protobuf.Duration
+	2, // 4: proto.InfoRes.branding:type_name -> proto.Branding
+	0, // 5: proto.Server.Info:input_type -> proto.InfoReq
+	1, // 6: proto.Server.Info:output_type -> proto.InfoRes
+	6, // [6:7] is the sub-list for method output_type
+	5, // [5:6] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_server_proto_init() }
@@ -406,7 +484,7 @@ func file_server_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_server_proto_rawDesc), len(file_server_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
