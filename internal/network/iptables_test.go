@@ -292,6 +292,44 @@ func (c *chains) ClearAndDeleteChain(table, chain string) error {
 	return c.deleteChain
 }
 
+// The two families are decided apart: their headers differ, so the same MTU
+// can leave room for the smallest IPv4 MSS and none for the IPv6 one. Then
+// IPv4 is clamped and IPv6 is left alone, each in its own table.
+func TestIPTablesClampIsDecidedPerFamily(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	// IPv4 needs 576 for an MSS of 536, IPv6 596: between the two, only IPv4 fits.
+	for _, mtu := range []int{576, 580, 595} {
+		require.NoError(t, ConfigureForwarding(ForwardingOptions{
+			Firewall: FirewallIPTables,
+			CIDR:     "10.44.0.0/24",
+			CIDRv6:   "fd44::/64",
+			MTU:      mtu,
+		}), "an MTU of %d", mtu)
+
+		assert.ElementsMatch(t, []string{
+			"-A FORWARD -j WG_ACCESS_SERVER_MSS",
+			fmt.Sprintf("-A WG_ACCESS_SERVER_MSS -s 10.44.0.0/24 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss %d", mtu-40),
+		}, rules(t, "iptables-save", "mangle"), "IPv4 at an MTU of %d", mtu)
+		assert.Empty(t, rules(t, "ip6tables-save", "mangle"), "IPv6 at an MTU of %d", mtu)
+	}
+
+	// One byte lower, neither fits; one byte higher, both do.
+	require.NoError(t, ConfigureForwarding(ForwardingOptions{
+		Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", CIDRv6: "fd44::/64", MTU: 575,
+	}))
+	assert.Empty(t, rules(t, "iptables-save", "mangle"))
+	assert.Empty(t, rules(t, "ip6tables-save", "mangle"))
+
+	require.NoError(t, ConfigureForwarding(ForwardingOptions{
+		Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", CIDRv6: "fd44::/64", MTU: 596,
+	}))
+	assert.NotEmpty(t, rules(t, "iptables-save", "mangle"))
+	assert.NotEmpty(t, rules(t, "ip6tables-save", "mangle"))
+}
+
 // The one state removeMSSChain cannot clean up - a jump whose chain is gone -
 // is one iptables does not let anybody create: a rule may not name a chain that
 // is not there, which is what makes the lookup enough to decide both.
