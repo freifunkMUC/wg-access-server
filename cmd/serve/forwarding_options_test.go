@@ -19,7 +19,7 @@ func TestForwardingOptionsCarriesTheTunnelMTU(t *testing.T) {
 		conf.WireGuard.MTU = mtu
 
 		state := devices.FirewallState{
-			Routed:    []string{"192.168.5.0/24"},
+			Routed:   []string{"192.168.5.0/24"},
 			Policies: map[string][]string{"staff": {"10.44.0.2/32"}},
 		}
 		conf.VPN.Policies = map[string]config.PolicyConfig{
