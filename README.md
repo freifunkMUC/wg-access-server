@@ -387,3 +387,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v `pwd`/proto:/code/proto wg-access-
 ## License
 
 MIT - see [LICENSE](https://github.com/freifunkMUC/wg-access-server/blob/master/LICENSE).
+
+The license covers the code, not the name. If you distribute or host a modified version, please keep
+the footer with the link to the source, say that it is modified, and do not use the name freifunkMUC
+in a way that suggests we run or endorse it.
