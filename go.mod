@@ -8,8 +8,8 @@ require (
 	github.com/casbin/govaluate v1.11.0
 	github.com/coreos/go-iptables v0.8.0
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/freifunkMUC/pg-events v0.6.0
-	github.com/freifunkMUC/wg-embed v0.12.2
+	github.com/freifunkMUC/pg-events v0.6.1
+	github.com/freifunkMUC/wg-embed v0.12.3
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/goccy/go-yaml v1.19.2
