@@ -6,6 +6,8 @@ site_url: https://www.freie-netze.org/wg-access-server/
 
 theme:
   name: material
+  # System fonts instead of loading them from Google
+  font: false
   include_sidebar: true
   icon:
     logo: material/cloud-outline # alias: cloud-queue
