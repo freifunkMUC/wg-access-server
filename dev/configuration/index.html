@@ -1338,7 +1338,8 @@ from its address.</p>
 <code>vpn.nat66</code>). <code>vpn.firewall</code> decides how:</p>
 <ul>
 <li><strong><code>iptables</code></strong> (default) - chains of its own, <code>WG_ACCESS_SERVER_FORWARD</code> and
-  <code>WG_ACCESS_SERVER_POSTROUTING</code>, for IPv4 and IPv6.</li>
+  <code>WG_ACCESS_SERVER_POSTROUTING</code>, for IPv4 and IPv6. The MSS clamp (<code>wireguard.mtu</code>) needs the
+  kernel module <code>xt_TCPMSS</code>; without it the server starts without the clamp and logs a warning.</li>
 <li><strong><code>nftables</code></strong> - one table of its own, <code>inet wg_access_server</code>, for IPv4 and IPv6. It is replaced
   as a whole on every start, in a single transaction, and uses native nftables only. Choose it on
   hosts that manage their firewall with <code>nft</code>, or whose kernel lacks the iptables compatibility
