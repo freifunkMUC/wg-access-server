@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -493,4 +494,34 @@ func TestIPTablesFailedRebuildKeepsTheRules(t *testing.T) {
 	require.Error(t, ConfigureForwarding(options))
 
 	assert.Equal(t, before, rules(t, "iptables-save", "filter"))
+}
+
+// A kernel without the TCPMSS target costs the clamp, not the server: the
+// rules that decide where the clients may go are set up as always.
+func TestIPTablesWithoutTCPMSSStillForwards(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	// A restore that refuses the mangle table stands in for such a kernel
+	dir := t.TempDir()
+	for _, command := range []string{"iptables-restore", "ip6tables-restore"} {
+		path, err := exec.LookPath(command)
+		require.NoError(t, err)
+		script := "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in *TCPMSS*) echo 'unknown option \"--set-mss\"' >&2; exit 2;; esac\n" +
+			"printf '%s\\n' \"$input\" | " + path + " \"$@\"\n"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, command), []byte(script), 0o755))
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	require.NoError(t, ConfigureForwarding(ForwardingOptions{
+		Firewall: FirewallIPTables, GatewayIface: "eth0",
+		CIDR: "10.44.0.0/24", CIDRv6: "fd44::/64", NAT44: true, NAT66: true,
+		AllowedIPs: []string{"0.0.0.0/0", "::/0"}, MTU: 1420,
+	}))
+
+	for _, save := range []string{"iptables-save", "ip6tables-save"} {
+		assert.Contains(t, rules(t, save, "filter"), "-A FORWARD -j WG_ACCESS_SERVER_FORWARD")
+		assert.NotContains(t, strings.Join(rules(t, save, "mangle"), "\n"), "TCPMSS")
+	}
 }
