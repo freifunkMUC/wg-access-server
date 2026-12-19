@@ -403,6 +403,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#branding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Branding
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-config-file-configyaml" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -765,6 +776,17 @@
     <span class="md-ellipsis">
       
         Lifecycle commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#branding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Branding
       
     </span>
   </a>
@@ -1277,6 +1299,30 @@ values would otherwise quietly win.</p>
 <td>``  (listen all hosts)</td>
 <td>Hostname or IP address to bind the HTTPS server to. If left empty, the HTTPS server will listen on all IP addresses on all available network interfaces.</td>
 </tr>
+<tr>
+<td></td>
+<td></td>
+<td><code>branding.colors.primary</code></td>
+<td></td>
+<td></td>
+<td>Main colour of the web UI as <code>#rrggbb</code>. See <a href="#branding">Branding</a>. Config file only.</td>
+</tr>
+<tr>
+<td></td>
+<td></td>
+<td><code>branding.colors.secondary</code></td>
+<td></td>
+<td></td>
+<td>Second colour of the web UI. Defaults to the main one. Config file only.</td>
+</tr>
+<tr>
+<td></td>
+<td></td>
+<td><code>branding.logoFile</code></td>
+<td></td>
+<td></td>
+<td>Path to a logo for the web UI. Config file only.</td>
+</tr>
 </tbody>
 </table>
 <h2 id="access-policies">Access policies<a class="headerlink" href="#access-policies" title="Permanent link"> ¶</a></h2>
@@ -1370,6 +1416,26 @@ is a route that wg-access-server does not set up itself:</p>
 therefore <strong>only be set in the config file</strong>, never through a flag or an environment variable, and
 wg-access-server refuses to run them - and refuses to start - unless the config file is writable by
 its owner alone and owned either by root or by the user running the server.</p>
+<h2 id="branding">Branding<a class="headerlink" href="#branding" title="Permanent link"> ¶</a></h2>
+<p>The web UI and the sign-in pages can have your colours and your logo. These settings are only read
+from the config file:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">branding</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">colors</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">primary</span><span class="p">:</span><span class="w"> </span><span class="s">"#1b5e20"</span><span class="w">   </span><span class="c1"># the bar and the buttons</span>
+<span class="w">    </span><span class="nt">secondary</span><span class="p">:</span><span class="w"> </span><span class="s">"#4e342e"</span><span class="w"> </span><span class="c1"># the less important buttons, default: the primary colour</span>
+<span class="w">  </span><span class="nt">logoFile</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/branding/logo.svg</span>
+</code></pre></div>
+<ul>
+<li>Colours are written as <code>#rrggbb</code>, in quotes: without them YAML takes the <code>#</code> for a comment and the
+  setting is empty. There is one pair for light and dark mode: in dark mode they are
+  made lighter where text would be hard to read. A colour that is hard to read on white is only
+  reported in the log.</li>
+<li>The logo is a PNG, WebP or SVG image of at most 256 KiB. It replaces the key next to the name and
+  is read once, when the server starts. In a container, mount it.</li>
+<li>Anybody who can reach the web UI can load the colours and the logo, also without signing in.</li>
+<li>A mistake in these settings keeps the server from starting.</li>
+</ul>
+<p>The footer that names the developers and links to the source is always shown.</p>
 <h2 id="the-config-file-configyaml">The Config File (config.yaml)<a class="headerlink" href="#the-config-file-configyaml" title="Permanent link"> ¶</a></h2>
 <p>Here's an example config file to get started with.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">loglevel</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">info</span>
