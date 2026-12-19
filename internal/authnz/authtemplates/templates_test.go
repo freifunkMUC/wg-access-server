@@ -103,6 +103,9 @@ func TestPagesHaveFooterAndIcon(t *testing.T) {
 		if !strings.Contains(page, "https://github.com/freifunkMUC/wg-access-server") {
 			t.Errorf("%s page: no link to the source", name)
 		}
+		if !strings.Contains(page, `Developed by <a href="https://ffmuc.net/">freifunkMUC</a>`) {
+			t.Errorf("%s page: does not name the developers", name)
+		}
 		if !strings.Contains(page, `rel="icon" href="data:image/svg+xml;base64,`) {
 			t.Errorf("%s page: no icon", name)
 		}
