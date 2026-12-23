@@ -222,13 +222,11 @@ func TestDeviceMetrics_ZeroCapKeepsAggregatesOnly(t *testing.T) {
 	})
 
 	deps := metricsDeps(dm, true, 0)
-	// A zero value means "not configured" and must not silently disable the cap.
-	if got := resolveMaxDeviceSeries(deps.Metrics.MaxDeviceSeries); got != DefaultMaxDeviceSeries {
-		t.Fatalf("expected zero to resolve to the default cap, got %d", got)
-	}
-
 	body := scrapeMetrics(t, deps)
 	assertContains(t, body, "wg_access_server_devices_total 1")
+	if strings.Contains(body, "laptop") {
+		t.Errorf("a cap of 0 still names the device:\n%s", body)
+	}
 }
 
 func TestDeviceMetrics_NegativeCapIsUnlimited(t *testing.T) {

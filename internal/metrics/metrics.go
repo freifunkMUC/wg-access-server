@@ -266,15 +266,6 @@ func truncateUTF8(value string, maxBytes int) string {
 	return truncated
 }
 
-// resolveMaxDeviceSeries maps the configured value onto the collector's
-// semantics, treating the zero value as "not configured".
-func resolveMaxDeviceSeries(configured int) int {
-	if configured == 0 {
-		return DefaultMaxDeviceSeries
-	}
-	return configured
-}
-
 // Handler returns an http.Handler that exposes Prometheus metrics.
 // Device metrics are only registered when both metadata collection and device
 // metrics are enabled, but process/build metrics are always exposed.
@@ -316,7 +307,7 @@ func Handler(deps *Deps) http.Handler {
 
 	// Device-related metrics (included when metadata + device metrics enabled)
 	if deps.DeviceManager != nil && deps.Metadata && deps.DeviceMetrics {
-		maxSeries := resolveMaxDeviceSeries(deps.Metrics.MaxDeviceSeries)
+		maxSeries := deps.Metrics.MaxDeviceSeries
 		if deps.aggregatesOnly {
 			maxSeries = 0
 		}
