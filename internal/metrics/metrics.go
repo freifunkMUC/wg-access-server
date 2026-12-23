@@ -48,6 +48,8 @@ type Deps struct {
 	// one by one, on top of the aggregates.
 	DeviceMetrics bool
 	Metrics       config.MetricsConfig
+	// aggregatesOnly leaves out every series that names a device.
+	aggregatesOnly bool
 }
 
 var (
@@ -314,21 +316,27 @@ func Handler(deps *Deps) http.Handler {
 
 	// Device-related metrics (included when metadata + device metrics enabled)
 	if deps.DeviceManager != nil && deps.Metadata && deps.DeviceMetrics {
+		maxSeries := resolveMaxDeviceSeries(deps.Metrics.MaxDeviceSeries)
+		if deps.aggregatesOnly {
+			maxSeries = 0
+		}
 		reg.MustRegister(&deviceCollector{
 			deviceManager: deps.DeviceManager,
-			maxSeries:     resolveMaxDeviceSeries(deps.Metrics.MaxDeviceSeries),
+			maxSeries:     maxSeries,
 		})
 	}
 
 	return promhttp.HandlerFor(reg, promhttp.HandlerOpts{EnableOpenMetrics: true})
 }
 
-// Endpoint wraps Handler with optional basic auth protection.
+// Endpoint wraps Handler with optional basic auth protection. The per-device
+// metrics name devices and their owners, so they are only served behind it.
 func Endpoint(deps *Deps) http.Handler {
-	h := Handler(deps)
 	creds := deps.Metrics.BasicAuth
-	if creds.Username == "" || creds.PasswordHash == "" {
-		return h
+	if creds.Username != "" && creds.PasswordHash != "" {
+		return basicAuthHandler(Handler(deps), "metrics", creds.Username, creds.PasswordHash)
 	}
-	return basicAuthHandler(h, "metrics", creds.Username, creds.PasswordHash)
+	open := *deps
+	open.aggregatesOnly = true
+	return Handler(&open)
 }
