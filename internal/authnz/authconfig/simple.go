@@ -101,12 +101,19 @@ func simpleAuthPostEndpoint(c *SimpleAuthConfig, runtime *authruntime.ProviderRu
 		// An empty form is not an attempt at a password, and neither is a
 		// username too long to be anybody's.
 		attempted := u != "" && p != "" && len(u) <= maxUsernameLength
+		var ok bool
 		if attempted {
-			throttle.wait(u)
+			var done bool
+			ok, done = throttle.checkPassword(r.Context(), u, r.RemoteAddr, func() bool {
+				return checkCreds(c.Users, u, p, runtime)
+			})
+			if !done {
+				return
+			}
 		}
 		// Every way out of a right password returns, so reaching past this
 		// block means the credentials were not right.
-		if attempted && checkCreds(c.Users, u, p, runtime) {
+		if ok {
 			throttle.recordSuccess(u)
 
 			// A right password is the whole login only for somebody without
@@ -132,7 +139,6 @@ func simpleAuthPostEndpoint(c *SimpleAuthConfig, runtime *authruntime.ProviderRu
 		}
 
 		if attempted {
-			throttle.recordFailure(u)
 			logrus.Warnf("Failed login attempt for user '%s' (simple auth, remote address: %s)", u, r.RemoteAddr)
 		}
 

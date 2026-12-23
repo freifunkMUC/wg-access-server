@@ -58,12 +58,19 @@ func basicAuthLogin(c *BasicAuthConfig, runtime *authruntime.ProviderRuntime, th
 		// challenge, not a failed attempt. A username too long to be
 		// anybody's is not kept or logged either.
 		attempted := u != "" && len(u) <= maxUsernameLength
+		var ok bool
 		if attempted {
-			throttle.wait(u)
+			var done bool
+			ok, done = throttle.checkPassword(r.Context(), u, r.RemoteAddr, func() bool {
+				return checkCreds(c.Users, u, p, runtime)
+			})
+			if !done {
+				return
+			}
 		}
 		// Every way out of a right password returns, so reaching past this
 		// block means the credentials were not right.
-		if ok := attempted && checkCreds(c.Users, u, p, runtime); ok {
+		if ok {
 			// Basic auth has nowhere to ask for a second factor. Letting the
 			// password alone in would make the second factor worthless for
 			// everybody who can reach this provider.
@@ -101,7 +108,6 @@ func basicAuthLogin(c *BasicAuthConfig, runtime *authruntime.ProviderRuntime, th
 		}
 
 		if attempted {
-			throttle.recordFailure(u)
 			logrus.Warnf("Failed login attempt for user '%s' (basic auth, remote address: %s)", u, r.RemoteAddr)
 		}
 

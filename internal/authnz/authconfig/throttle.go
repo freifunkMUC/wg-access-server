@@ -1,6 +1,10 @@
 package authconfig
 
 import (
+	"context"
+	"net"
+	"net/netip"
+	"runtime"
 	"sync"
 	"time"
 
@@ -17,10 +21,15 @@ import (
 //
 //   - A lockout after N failures lets anyone keep the admin account locked by
 //     failing to log in on purpose.
-//   - The client address is not usable as a key here: wg-access-server is
-//     commonly reached through a reverse proxy, where every user shares one
-//     address, and trusting X-Forwarded-For would let a client pick its own
-//     key and skip the throttle entirely.
+//   - Failures are not counted per client address: whoever changes addresses
+//     would start over, and behind a reverse proxy without trustedProxies
+//     every user shares one address anyway.
+//
+// The delay only holds if attempts cannot overlap, so one client address gets
+// one password check per username at a time and further ones queue behind it.
+// Addresses do not queue behind each other: somebody guessing from one address
+// does not hold up the account's owner at another one. The number of password
+// hashes computed at once is bounded for the whole process.
 //
 // The throttle lives in the process, so several replicas each keep their own
 // counters - an attacker spreading attempts over replicas gets the delay
@@ -46,6 +55,9 @@ var (
 	// secondFactorLockout is how long the second step stays refused, counted
 	// from the last wrong answer.
 	secondFactorLockout = 15 * time.Minute
+
+	// passwordChecks bounds how many password hashes are computed at once.
+	passwordChecks = make(chan struct{}, runtime.GOMAXPROCS(0))
 
 	// sleep is time.Sleep, replaced in tests.
 	sleep = time.Sleep
@@ -73,6 +85,18 @@ type loginThrottle struct {
 	// a million guesses. A hard limit is fine for this step, where it cannot
 	// lock anybody out who does not know the password.
 	secondFactor map[string]*attempts
+
+	// turns holds an entry per username and client address with a password
+	// check running or queued. Guarded by mu.
+	turns map[turnKey]*turn
+}
+
+type turnKey struct{ username, client string }
+
+type turn struct {
+	// busy has room for one; blocked senders are served in order of arrival.
+	busy  chan struct{}
+	users int
 }
 
 func newLoginThrottle() *loginThrottle {
@@ -80,9 +104,80 @@ func newLoginThrottle() *loginThrottle {
 	if err != nil {
 		// only returned for a size <= 0, which is a constant here
 		logrus.Error(err)
-		return &loginThrottle{secondFactor: map[string]*attempts{}}
+		return &loginThrottle{secondFactor: map[string]*attempts{}, turns: map[turnKey]*turn{}}
 	}
-	return &loginThrottle{cache: cache, secondFactor: map[string]*attempts{}}
+	return &loginThrottle{cache: cache, secondFactor: map[string]*attempts{}, turns: map[turnKey]*turn{}}
+}
+
+// checkPassword runs verify for username once it is this request's turn and
+// the delay for the earlier failures has passed, and counts a failure. done is
+// false if the client gave up while queued, verify did not run then.
+func (t *loginThrottle) checkPassword(ctx context.Context, username, remoteAddr string, verify func() bool) (ok, done bool) {
+	release, turn := t.takeTurn(ctx, turnKey{username, clientKey(remoteAddr)})
+	if !turn {
+		return false, false
+	}
+	// the failure has to be counted before the next request gets its turn
+	defer release()
+
+	t.wait(username)
+
+	passwordChecks <- struct{}{}
+	defer func() { <-passwordChecks }()
+	if ok = verify(); !ok {
+		t.recordFailure(username)
+	}
+	return ok, true
+}
+
+func (t *loginThrottle) takeTurn(ctx context.Context, key turnKey) (release func(), ok bool) {
+	t.mu.Lock()
+	entry, found := t.turns[key]
+	if !found {
+		entry = &turn{busy: make(chan struct{}, 1)}
+		t.turns[key] = entry
+	}
+	entry.users++
+	t.mu.Unlock()
+
+	leave := func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if entry.users--; entry.users == 0 {
+			delete(t.turns, key)
+		}
+	}
+
+	select {
+	case entry.busy <- struct{}{}:
+		return func() {
+			<-entry.busy
+			leave()
+		}, true
+	case <-ctx.Done():
+		leave()
+		return nil, false
+	}
+}
+
+// clientKey is what one client is taken to be: its IPv4 address, or its IPv6
+// /64, which one host can pick addresses from freely.
+func clientKey(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	addr = addr.Unmap()
+	if addr.Is6() {
+		if prefix, err := addr.Prefix(64); err == nil {
+			return prefix.String()
+		}
+	}
+	return addr.String()
 }
 
 // beginSecondFactor reserves an attempt at the second step for username, or
