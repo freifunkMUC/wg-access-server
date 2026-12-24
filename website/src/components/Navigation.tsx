@@ -107,7 +107,7 @@ export function initialsOf(name: string): string {
 // credentials, whitespace, quotes or the like. The server checks the same and
 // which host it is; this is the second line, for an <img src> and nothing else.
 export function pictureSrc(url: string | undefined): string | undefined {
-  if (!url || url.length > 2048 || !/^https:\/\/(?![/?#])[!#-&(-;=?-[\]_a-z~]+$/i.test(url)) {
+  if (!url || url.length > 2048 || !/^https:\/\/(?![/?#])[\w!#$%&()*+,\-./:;=?@[\]~]+$/i.test(url)) {
     return undefined;
   }
   try {
