@@ -7,13 +7,18 @@ RUN npm ci --no-audit --prefer-offline
 COPY ./website/ ./
 RUN npm run build
 
+### Cross-compilation helpers for the stage below
+FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.10.0@sha256:40fe21f44bb8cddf1eb1226db190d0a984118f62ee02a91b77d99448d28264a6 AS xx
+
 ### Build stage for the website backend server
-FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS server
-RUN apk add --no-cache gcc musl-dev
+# Pinned to the build machine: the Go toolchain and the linker run there and
+# produce the target's binary, instead of the whole toolchain running under
+# emulation once per published platform.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS server
+COPY --from=xx / /
+RUN apk add --no-cache clang lld
 WORKDIR /code
 ENV CGO_ENABLED=1
-ARG VERSION=development
-ARG COMMIT="-"
 COPY ./go.mod ./
 COPY ./go.sum ./
 RUN go mod download
@@ -23,9 +28,15 @@ COPY ./main.go ./main.go
 COPY ./cmd/ ./cmd/
 COPY ./internal/ ./internal/
 COPY ./buildinfo/ ./buildinfo/
+# Everything above is the same for every platform and is built once. What
+# depends on the target comes only now: its C library, and the build itself.
+ARG TARGETPLATFORM
+RUN xx-apk add --no-cache gcc musl-dev
+ARG VERSION=development
+ARG COMMIT="-"
 RUN echo "Using: Version: ${VERSION}, Commit: ${COMMIT}"
 RUN go generate buildinfo/buildinfo.go
-RUN go build -o wg-access-server
+RUN xx-go build -o wg-access-server && xx-verify wg-access-server
 
 ### Server
 FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
