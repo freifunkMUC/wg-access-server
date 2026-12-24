@@ -15,6 +15,7 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  PLATFORMS: linux/amd64,linux/arm64/v8,linux/arm/v7,linux/ppc64le,linux/s390x
 
 permissions:
   contents: read
@@ -76,6 +77,15 @@ jobs:
 
       # the base images, as the Dockerfile pins them; the labels below tell the
       # daily rebuild what the image was built from
+      # The layer cache lives next to the image. type=gha is capped at ten
+      # gigabytes per repository, which five platforms with mode=max evict
+      # each other out of; a registry cache has no such cap.
+      - name: Cache reference
+        id: cache
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+        run: echo "ref=${IMAGE,,}:buildcache" >> "$GITHUB_OUTPUT"
+
       - name: Base image
         id: base
         run: |
@@ -109,8 +119,7 @@ jobs:
           platforms: linux/amd64
           push: false
           load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
@@ -132,6 +141,21 @@ jobs:
       - name: Inspect the image
         run: docker image inspect ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
 
+      # The binaries of the other platforms are cross-compiled rather than
+      # emulated, so a pull request can afford to check that they build at
+      # all - which it never did before.
+      - name: Build every published platform
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ env.PLATFORMS }}
+          push: false
+          cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
+          build-args: |
+            VERSION=${{ github.head_ref || github.ref_name }}
+            COMMIT=${{ github.sha }}
+
       - name: Login to GitHub Container Registry
         if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -146,10 +170,10 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64,linux/arm64/v8,linux/arm/v7,linux/ppc64le,linux/s390x
+          platforms: ${{ env.PLATFORMS }}
           push: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
+          cache-to: type=registry,ref=${{ steps.cache.outputs.ref }},mode=max
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
