@@ -200,12 +200,6 @@ func ConfigureForwarding(options ForwardingOptions) error {
 		return err
 	}
 
-	// An MTU the tunnel cannot carry is reported, not worked around in
-	// silence; the clamp still applies where it can.
-	for _, warning := range options.mtuWarnings() {
-		logrus.Warn(warning)
-	}
-
 	// Rules of the other backend from an earlier start would keep applying
 	// next to the new ones - an old reject could block what is allowed now.
 	if options.Firewall == FirewallNftables {
@@ -322,9 +316,11 @@ func (f family) maxMSS() int {
 	return maxMSSv4
 }
 
-// mtuWarnings says what the tunnel MTU cannot carry, for the families the
-// server hands out addresses in only.
-func (options ForwardingOptions) mtuWarnings() []string {
+// MTUWarnings says what the tunnel MTU cannot carry, for the families the
+// server hands out addresses in only. It is for the operator to read once at
+// startup, which is why ConfigureForwarding does not log it: that runs again
+// on every rebuild, and the MTU does not change with them.
+func (options ForwardingOptions) MTUWarnings() []string {
 	if options.MTU <= 0 {
 		return nil
 	}

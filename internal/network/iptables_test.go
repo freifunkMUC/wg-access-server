@@ -199,6 +199,46 @@ func TestIPTablesClampIsDroppedWhenNothingIsClamped(t *testing.T) {
 	}
 }
 
+// A network behind a device is that device's traffic, and its SYNs size its
+// answers just the same: the clamp has to cover it, or a client routing a LAN
+// through the tunnel would get oversized answers for everything on that LAN.
+func TestIPTablesClampCoversRoutedNetworks(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	require.NoError(t, ConfigureForwarding(ForwardingOptions{
+		Firewall: FirewallIPTables,
+		CIDR:     "10.44.0.0/24",
+		CIDRv6:   "fd48:4c4:7aa9::/64",
+		Routed:   []string{"192.168.5.0/24", "2001:db8:5::/48"},
+		MTU:      1250,
+	}))
+
+	assert.ElementsMatch(t, []string{
+		"-A WG_ACCESS_SERVER_MSS -s 10.44.0.0/24 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1210",
+		"-A WG_ACCESS_SERVER_MSS -s 192.168.5.0/24 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1210",
+	}, clampsFor(t, "iptables-save"))
+
+	assert.ElementsMatch(t, []string{
+		"-A WG_ACCESS_SERVER_MSS -s fd48:4c4:7aa9::/64 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1190",
+		"-A WG_ACCESS_SERVER_MSS -s 2001:db8:5::/48 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1190",
+	}, clampsFor(t, "ip6tables-save"))
+}
+
+// clampsFor returns the clamp rules of one address family, without the jump
+// into the chain that precedes them in the mangle table.
+func clampsFor(t *testing.T, save string) []string {
+	t.Helper()
+	var found []string
+	for _, rule := range rules(t, save, "mangle") {
+		if strings.Contains(rule, "--set-mss") {
+			found = append(found, rule)
+		}
+	}
+	return found
+}
+
 // What an older start or a crash can leave behind - the chain with a stale
 // value, its jump already in place - must come back to exactly one rule with
 // the current value, and to nothing at all once the clamp is off.
@@ -227,20 +267,68 @@ func TestIPTablesClampRepairsPartialState(t *testing.T) {
 	assert.Empty(t, rules(t, "iptables-save", "mangle"))
 }
 
-// chains is a chainManager whose calls fail on demand: the errors the clamp's
-// removal has to report instead of mistaking them for "nothing to remove".
+// chains is a chainManager whose calls fail on demand, and which remembers
+// the order they came in: the errors the clamp's removal has to report instead
+// of mistaking them for "nothing to remove", and the sequence it must keep -
+// a chain that is still jumped to cannot be deleted.
 type chains struct {
 	exists      bool
 	existsErr   error
 	deleteErr   error
 	deleteChain error
+	calls       []string
 }
 
-func (c chains) ChainExists(string, string) (bool, error) { return c.exists, c.existsErr }
-func (c chains) DeleteIfExists(string, string, ...string) error {
+func (c *chains) ChainExists(string, string) (bool, error) {
+	c.calls = append(c.calls, "exists")
+	return c.exists, c.existsErr
+}
+func (c *chains) DeleteIfExists(table, chain string, rulespec ...string) error {
+	c.calls = append(c.calls, "delete "+table+"/"+chain+" "+strings.Join(rulespec, " "))
 	return c.deleteErr
 }
-func (c chains) ClearAndDeleteChain(string, string) error { return c.deleteChain }
+func (c *chains) ClearAndDeleteChain(table, chain string) error {
+	c.calls = append(c.calls, "clear "+table+"/"+chain)
+	return c.deleteChain
+}
+
+// The two families are decided apart: their headers differ, so the same MTU
+// can leave room for the smallest IPv4 MSS and none for the IPv6 one. Then
+// IPv4 is clamped and IPv6 is left alone, each in its own table.
+func TestIPTablesClampIsDecidedPerFamily(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables") {
+		return
+	}
+
+	// IPv4 needs 576 for an MSS of 536, IPv6 596: between the two, only IPv4 fits.
+	for _, mtu := range []int{576, 580, 595} {
+		require.NoError(t, ConfigureForwarding(ForwardingOptions{
+			Firewall: FirewallIPTables,
+			CIDR:     "10.44.0.0/24",
+			CIDRv6:   "fd44::/64",
+			MTU:      mtu,
+		}), "an MTU of %d", mtu)
+
+		assert.ElementsMatch(t, []string{
+			"-A FORWARD -j WG_ACCESS_SERVER_MSS",
+			fmt.Sprintf("-A WG_ACCESS_SERVER_MSS -s 10.44.0.0/24 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss %d", mtu-40),
+		}, rules(t, "iptables-save", "mangle"), "IPv4 at an MTU of %d", mtu)
+		assert.Empty(t, rules(t, "ip6tables-save", "mangle"), "IPv6 at an MTU of %d", mtu)
+	}
+
+	// One byte lower, neither fits; one byte higher, both do.
+	require.NoError(t, ConfigureForwarding(ForwardingOptions{
+		Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", CIDRv6: "fd44::/64", MTU: 575,
+	}))
+	assert.Empty(t, rules(t, "iptables-save", "mangle"))
+	assert.Empty(t, rules(t, "ip6tables-save", "mangle"))
+
+	require.NoError(t, ConfigureForwarding(ForwardingOptions{
+		Firewall: FirewallIPTables, CIDR: "10.44.0.0/24", CIDRv6: "fd44::/64", MTU: 596,
+	}))
+	assert.NotEmpty(t, rules(t, "iptables-save", "mangle"))
+	assert.NotEmpty(t, rules(t, "ip6tables-save", "mangle"))
+}
 
 // The one state removeMSSChain cannot clean up - a jump whose chain is gone -
 // is one iptables does not let anybody create: a rule may not name a chain that
@@ -271,7 +359,54 @@ func TestRemoveMSSChainErrors(t *testing.T) {
 		{"the chain cannot be removed", chains{exists: true, deleteChain: errors.New("referenced")}, "failed to remove WG_ACCESS_SERVER_MSS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := removeMSSChain(tc.chains)
+			err := removeMSSChain(&tc.chains)
+			if tc.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}
+
+// The removal goes in the only order iptables allows: the jump first, the chain
+// after it. Reversed, the chain would still be referenced and the removal would
+// fail - and a lookup that failed must stop the whole thing, not look like an
+// already-empty table.
+func TestRemoveMSSChainKeepsTheOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		chains  chains
+		want    []string
+		wantErr string
+	}{
+		{
+			name:   "the jump goes before the chain",
+			chains: chains{exists: true},
+			want:   []string{"exists", "delete mangle/FORWARD -j " + mssChain, "clear mangle/" + mssChain},
+		},
+		{
+			name:   "nothing is touched once the chain is found to be missing",
+			chains: chains{exists: false},
+			want:   []string{"exists"},
+		},
+		{
+			name:    "a failed lookup touches nothing",
+			chains:  chains{existsErr: errors.New("xtables lock")},
+			want:    []string{"exists"},
+			wantErr: "failed to look for",
+		},
+		{
+			name:    "a jump that cannot be removed stops before the chain",
+			chains:  chains{exists: true, deleteErr: errors.New("busy")},
+			want:    []string{"exists", "delete mangle/FORWARD -j " + mssChain},
+			wantErr: "failed to remove the jump",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := removeMSSChain(&tc.chains)
+			assert.Equal(t, tc.want, tc.chains.calls, "the calls made, in order")
 			if tc.wantErr == "" {
 				assert.NoError(t, err)
 				return
