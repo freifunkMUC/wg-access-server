@@ -323,9 +323,9 @@ func (d *DeviceManager) addDeviceLocked(identity *authsession.Identity, name str
 				return nil, invalid("Manual IPv4 address %s is not in the configured subnet %s.", manualIPv4Address, d.cidr)
 			}
 
-			// also check for server and network address
+			// also check for server, network and broadcast address
 			startIPv4 := vpnsubnetv4.Masked().Addr()
-			if ipv4 == startIPv4 || ipv4 == startIPv4.Next() {
+			if ipv4 == startIPv4 || ipv4 == startIPv4.Next() || ipv4 == broadcastIPv4(vpnsubnetv4) {
 				return nil, invalid("Manual IPv4 address %s is reserved.", manualIPv4Address)
 			}
 
@@ -759,6 +759,27 @@ func (d *DeviceManager) GetByPublicKey(publicKey string) (*storage.Device, error
 	return d.storage.GetByPublicKey(publicKey)
 }
 
+// broadcastIPv4 returns the last address of prefix, the one with every host
+// bit set. A /31 or /32 has no broadcast address of its own; the result is
+// then an address the callers reserve anyway.
+func broadcastIPv4(prefix netip.Prefix) netip.Addr {
+	if !prefix.Addr().Is4() {
+		return prefix.Masked().Addr()
+	}
+
+	addr := prefix.Masked().Addr().As4()
+	for i := range addr {
+		switch low := 8 * i; {
+		case prefix.Bits() <= low:
+			addr[i] = 0xff
+		case prefix.Bits() < low+8:
+			addr[i] |= 0xff >> (prefix.Bits() - low)
+		}
+	}
+
+	return netip.AddrFrom4(addr)
+}
+
 // nextClientAddressLocked returns the next free client address.
 // Callers must hold the storage's allocation lock.
 //
@@ -786,6 +807,10 @@ func (d *DeviceManager) nextClientAddressLocked() (string, error) {
 		// Add the network address and the VPN server address to the list of occupied addresses
 		usedIPv4s[startIPv4] = true        // x.x.x.0
 		usedIPv4s[startIPv4.Next()] = true // x.x.x.1
+		// The broadcast address of the subnet never reaches a client: the server
+		// answers it on its own interface instead of encapsulating it for the
+		// peer, so a device that held it would send but never receive.
+		usedIPv4s[broadcastIPv4(vpnsubnetv4)] = true // x.x.x.255
 
 		for ip := startIPv4.Next().Next(); vpnsubnetv4.Contains(ip); ip = ip.Next() {
 			if !usedIPv4s[ip] {
