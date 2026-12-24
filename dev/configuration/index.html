@@ -1089,7 +1089,7 @@ values would otherwise quietly win.</p>
 <td><code>wireguard.mtu</code></td>
 <td></td>
 <td><code>1420</code></td>
-<td>The maximum transmission unit (MTU) to be used on the server-side interface. Must be 1-65535. The MSS of the clients' connections is clamped to it, so that answers fit the tunnel even when a client's own MTU is larger.</td>
+<td>The maximum transmission unit (MTU) to be used on the server-side interface. Must be 1-65535. The MSS of the clients' connections is lowered to it, so that answers fit the tunnel even when a client's own MTU is larger. There is no separate switch for the clamp: it is on whenever this server sets up firewall rules, the embedded WireGuard is enabled, and the MTU leaves room for the smallest MSS (536). The clamp only ever lowers an MSS: a client that already advertises less keeps its value. At the default of 1420 it is 1380 for IPv4 and 1360 for IPv6, so a client on an ordinary 1500-byte link - which advertises 1460 - is brought down to 1380, by 80 bytes.</td>
 </tr>
 <tr>
 <td></td>
@@ -1378,8 +1378,9 @@ from its address.</p>
 <code>vpn.nat66</code>). <code>vpn.firewall</code> decides how:</p>
 <ul>
 <li><strong><code>iptables</code></strong> (default) - chains of its own, <code>WG_ACCESS_SERVER_FORWARD</code> and
-  <code>WG_ACCESS_SERVER_POSTROUTING</code>, for IPv4 and IPv6. The MSS clamp (<code>wireguard.mtu</code>) needs the
-  kernel module <code>xt_TCPMSS</code>; without it the server starts without the clamp and logs a warning.</li>
+  <code>WG_ACCESS_SERVER_POSTROUTING</code>, for IPv4 and IPv6, and <code>WG_ACCESS_SERVER_MSS</code> in the mangle table
+  for the MSS clamp. The MSS clamp (<code>wireguard.mtu</code>) needs the kernel module <code>xt_TCPMSS</code>; without it
+  the server starts without the clamp and logs a warning.</li>
 <li><strong><code>nftables</code></strong> - one table of its own, <code>inet wg_access_server</code>, for IPv4 and IPv6. It is replaced
   as a whole on every start, in a single transaction, and uses native nftables only. Choose it on
   hosts that manage their firewall with <code>nft</code>, or whose kernel lacks the iptables compatibility
@@ -1387,6 +1388,11 @@ from its address.</p>
   <code>REJECT</code> and <code>MASQUERADE</code>. Outside of Docker, it needs the <code>nft</code> command.</li>
 <li><strong><code>none</code></strong> - wg-access-server does not touch the firewall, for setups that manage it themselves.</li>
 </ul>
+<p>The MSS clamp needs the <code>TCPMSS</code> target. The <code>iptables</code> backend uses the kernel module <code>xt_TCPMSS</code>
+(<code>CONFIG_NETFILTER_XT_TARGET_TCPMSS</code>); only the userspace part of it ships with the <code>iptables</code>
+package. This applies to <code>iptables-nft</code> as well, which is what the Docker image uses: it renders the
+target as <code>xt target "TCPMSS"</code> and goes through the same module. Only the <code>nftables</code> backend is not
+affected, as it has the target of its own.</p>
 <p>Both backends set up the same rules. Switching between <code>iptables</code> and <code>nftables</code> removes the rules
 of the other one, so no old reject keeps applying next to the new rules. <code>none</code> leaves any rules of
 an earlier start in place.</p>
