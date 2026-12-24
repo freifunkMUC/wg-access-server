@@ -17,7 +17,7 @@ dockerfile=${1:-Dockerfile}
 
 if [ "$pin" = true ]; then
   tmp=$(mktemp)
-  re='^[Ff][Rr][Oo][Mm][[:space:]]+(--[^[:space:]]+[[:space:]]+)*([^[:space:]@]+)([[:space:]]|$)'
+  re='^[Ff][Rr][Oo][Mm][[:space:]]+(--[^[:space:]]+[[:space:]]+)*([^[:space:]@-][^[:space:]@]*)([[:space:]]|$)'
   while IFS= read -r line || [ -n "$line" ]; do
     if [[ $line =~ $re ]]; then
       ref=${BASH_REMATCH[2]}
