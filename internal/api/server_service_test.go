@@ -65,3 +65,12 @@ func TestInfoCarriesTheBranding(t *testing.T) {
 		}
 	}
 }
+
+func TestInfoCarriesTheOwnPicture(t *testing.T) {
+	const picture = "https://images.example.com/alice.png"
+	info := infoFor(t, &authsession.Identity{Subject: "alice", Provider: "example-oidc", Picture: picture})
+
+	if info.UserPictureUrl != picture {
+		t.Errorf("picture %q, want %q", info.UserPictureUrl, picture)
+	}
+}

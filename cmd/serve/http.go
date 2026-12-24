@@ -205,7 +205,7 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 	}
 	router.Use(web.TracesMiddleware)
 	router.Use(web.RecoveryMiddleware)
-	router.Use(web.SecurityHeadersMiddleware)
+	router.Use(web.SecurityHeadersMiddleware(conf.Auth.PictureOrigins()...))
 	router.Use(audit.Middleware)
 	// Passkeys are bound to the site the browser is on, which only the HTTP
 	// request knows; the API handlers see it through the context.

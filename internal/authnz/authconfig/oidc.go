@@ -42,6 +42,9 @@ type OIDCConfig struct {
 	PolicyMapping     map[string]ruleExpression `yaml:"policyMapping"`
 	ClaimsFromIDToken bool                      `yaml:"claimsFromIDToken"`
 	AccessClaim       string                    `yaml:"accessClaim"`
+	// PictureOrigins are the origins the browser may load profile pictures
+	// from, as named by the 'picture' claim. Empty: no pictures, initials only.
+	PictureOrigins []string `yaml:"pictureOrigins"`
 }
 
 func (c *OIDCConfig) Provider() *authruntime.Provider {
@@ -268,6 +271,7 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 			Provider: c.Name,
 			Subject:  subject,
 			Claims:   *claims,
+			Picture:  pictureURL(oidcClaims, c.PictureOrigins),
 		}
 		identity.Name = displayName(oidcClaims)
 		if email != "" {

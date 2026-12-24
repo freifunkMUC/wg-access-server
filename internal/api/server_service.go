@@ -113,6 +113,7 @@ func (s *ServerService) Info(ctx context.Context, _ *connect.Request[proto.InfoR
 		Passkeys:                        passkeyCount(s.Passkeys, user.Subject),
 		UserDisplayName:                 user.Name,
 		UserProvider:                    user.Provider,
+		UserPictureUrl:                  user.Picture,
 		Branding:                        brandingInfo(s.Branding),
 	}), nil
 }

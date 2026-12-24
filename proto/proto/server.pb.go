@@ -103,9 +103,12 @@ type InfoRes struct {
 	// "simple" or the name of an OIDC provider
 	UserProvider string `protobuf:"bytes,27,opt,name=user_provider,json=userProvider,proto3" json:"user_provider,omitempty"`
 	// the configured look of the web UI, unset for the default one
-	Branding      *Branding `protobuf:"bytes,28,opt,name=branding,proto3" json:"branding,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Branding *Branding `protobuf:"bytes,28,opt,name=branding,proto3" json:"branding,omitempty"`
+	// https URL of this session's own profile picture, on an origin the
+	// provider's pictureOrigins allow. Empty otherwise; the UI shows initials.
+	UserPictureUrl string `protobuf:"bytes,29,opt,name=user_picture_url,json=userPictureUrl,proto3" json:"user_picture_url,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *InfoRes) Reset() {
@@ -327,6 +330,13 @@ func (x *InfoRes) GetBranding() *Branding {
 	return nil
 }
 
+func (x *InfoRes) GetUserPictureUrl() string {
+	if x != nil {
+		return x.UserPictureUrl
+	}
+	return ""
+}
+
 type Branding struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "#rrggbb", both or none of the two
@@ -394,7 +404,8 @@ var File_server_proto protoreflect.FileDescriptor
 const file_server_proto_rawDesc = "" +
 	"\n" +
 	"\fserver.proto\x12\x05proto\x1a\x1egoogle/protobuf/wrappers.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x0fbuildinfo.proto\"\t\n" +
-	"\aInfoReq\"\xf0\t\n" +
+	"\aInfoReq\"\x9a\n" +
+	"\n" +
 	"\aInfoRes\x12\x1d\n" +
 	"\n" +
 	"public_key\x18\x01 \x01(\tR\tpublicKey\x120\n" +
@@ -428,7 +439,8 @@ const file_server_proto_rawDesc = "" +
 	"\x16api_token_max_lifetime\x18\x19 \x01(\v2\x19.google.protobuf.DurationR\x13apiTokenMaxLifetime\x12*\n" +
 	"\x11user_display_name\x18\x1a \x01(\tR\x0fuserDisplayName\x12#\n" +
 	"\ruser_provider\x18\x1b \x01(\tR\fuserProvider\x12+\n" +
-	"\bbranding\x18\x1c \x01(\v2\x0f.proto.BrandingR\bbrandingJ\x04\b\x04\x10\x05R\vhost_vpn_ip\"s\n" +
+	"\bbranding\x18\x1c \x01(\v2\x0f.proto.BrandingR\bbranding\x12(\n" +
+	"\x10user_picture_url\x18\x1d \x01(\tR\x0euserPictureUrlJ\x04\b\x04\x10\x05R\vhost_vpn_ip\"s\n" +
 	"\bBranding\x12#\n" +
 	"\rprimary_color\x18\x01 \x01(\tR\fprimaryColor\x12'\n" +
 	"\x0fsecondary_color\x18\x02 \x01(\tR\x0esecondaryColor\x12\x19\n" +

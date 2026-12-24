@@ -143,6 +143,7 @@ export declare namespace InfoRes {
 		userDisplayName: string,
 		userProvider: string,
 		branding?: Branding.AsObject,
+		userPictureUrl: string,
 	}
 }
 
@@ -352,6 +353,13 @@ export class InfoRes extends jspb.Message {
 		(jspb.Message as any).setWrapperField(this, 28, value);
 	}
 
+	getUserPictureUrl(): string {return jspb.Message.getFieldWithDefault(this, 29, "");
+	}
+
+	setUserPictureUrl(value: string): void {
+		(jspb.Message as any).setProto3StringField(this, 29, value);
+	}
+
 	serializeBinary(): Uint8Array {
 		const writer = new jspb.BinaryWriter();
 		InfoRes.serializeBinaryToWriter(this, writer);
@@ -388,6 +396,7 @@ export class InfoRes extends jspb.Message {
 			userDisplayName: this.getUserDisplayName(),
 			userProvider: this.getUserProvider(),
 			branding: (f = this.getBranding()) && f.toObject(),
+			userPictureUrl: this.getUserPictureUrl(),
 		};
 	}
 
@@ -499,6 +508,10 @@ export class InfoRes extends jspb.Message {
 		const field28 = message.getBranding();
 		if (field28 != null) {
 			writer.writeMessage(28, field28, Branding.serializeBinaryToWriter);
+		}
+		const field29 = message.getUserPictureUrl();
+		if (field29.length > 0) {
+			writer.writeString(29, field29);
 		}
 	}
 
@@ -627,6 +640,10 @@ export class InfoRes extends jspb.Message {
 				const field28 = new Branding();
 				reader.readMessage(field28, Branding.deserializeBinaryFromReader);
 				message.setBranding(field28);
+				break;
+			case 29:
+				const field29 = reader.readString()
+				message.setUserPictureUrl(field29);
 				break;
 			default:
 				reader.skipField();
@@ -784,6 +801,7 @@ function InfoResFromObject(obj: InfoRes.AsObject | undefined): InfoRes | undefin
 	message.setUserDisplayName(obj.userDisplayName);
 	message.setUserProvider(obj.userProvider);
 	message.setBranding(BrandingFromObject(obj.branding));
+	message.setUserPictureUrl(obj.userPictureUrl);
 	return message;
 }
 
