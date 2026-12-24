@@ -74,8 +74,8 @@ jobs:
           AUTHOR=$(curl -sSL "${{ github.event.repository.owner.url }}" | jq -r '.name')
           echo "AUTHOR=$AUTHOR" >> "$GITHUB_ENV"
 
-      # the base images, pinned by their current digest for this build; the
-      # labels below tell the daily rebuild what the image was built from
+      # the base images, as the Dockerfile pins them; the labels below tell the
+      # daily rebuild what the image was built from
       - name: Base image
         id: base
         run: |

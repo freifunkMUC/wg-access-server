@@ -5,9 +5,9 @@ name: Daily rebuild
 # package upgrades that the fresh build has fewer of, or was built from another
 # base image than the Dockerfile pins now. Otherwise the digests of the published tags stay as they are. A
 # rebuild adds an unchanged <version>-rN tag (master-rN for master, v1.2.3-rN
-# for a release); the moving tags (master, v1.2.3, latest) follow. The base
-# images are pinned by their current digest for the build (the Dockerfile
-# names them by tag); the release is built from its own tag.
+# for a release); the moving tags (master, v1.2.3, latest) follow. The
+# Dockerfile pins the base images by digest (a FROM without one, as in older
+# releases, gets the current digest); the release is built from its own tag.
 
 on:
   workflow_dispatch:
