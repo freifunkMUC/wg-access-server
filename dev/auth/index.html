@@ -418,6 +418,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#profile-pictures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Profile pictures
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#access-policies" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -855,6 +866,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#profile-pictures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Profile pictures
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#access-policies" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1187,6 +1209,10 @@ config file (config.yaml).</p>
 <span class="w">    </span><span class="nt">claimsFromIDToken</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
 <span class="w">    </span><span class="c1"># require this claim to be "true" to allow access for the user</span>
 <span class="w">    </span><span class="nt">accessClaim</span><span class="p">:</span><span class="w"> </span><span class="s">"access"</span>
+<span class="w">    </span><span class="c1"># Show profile pictures from these origins, see "Profile pictures" below.</span>
+<span class="w">    </span><span class="c1"># Leave out to show initials only.</span>
+<span class="w">    </span><span class="nt">pictureOrigins</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"https://identity.example.com"</span>
 <span class="w">  </span><span class="nt">gitlab</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="s">"My</span><span class="nv"> </span><span class="s">Gitlab</span><span class="nv"> </span><span class="s">Backend"</span>
 <span class="w">    </span><span class="nt">baseURL</span><span class="p">:</span><span class="w"> </span><span class="s">"https://mygitlab.example.com"</span>
@@ -1220,6 +1246,29 @@ config file (config.yaml).</p>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">my-org/vpn-admins</span>
 <span class="w">    </span><span class="nt">adminUsers</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[]</span>
 </code></pre></div>
+<h2 id="profile-pictures">Profile pictures<a class="headerlink" href="#profile-pictures" title="Permanent link"> ¶</a></h2>
+<p>The account button can show the picture an OIDC provider sends in the <code>picture</code> claim. It is off by
+default: the browser loads the picture from where the claim points, so that host sees the address of
+everybody who opens the web UI. To turn it on, list the origins pictures may come from:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">auth</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">oidc</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">pictureOrigins</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"https://identity.example.com"</span>
+</code></pre></div>
+<ul>
+<li>An origin is <code>https://host</code> or <code>https://host:port</code>, without a path or wildcard. It does not have to
+  be the issuer's: Google, for example, serves them from <code>https://lh3.googleusercontent.com</code>.</li>
+<li>The listed origins are added to <code>img-src</code> of the <code>Content-Security-Policy</code>, and nothing else is.
+  If the picture host redirects, list the target of the redirect as well.</li>
+<li>The claim is used if it is a plain <code>https</code> URL of at most 2048 characters on a listed origin.
+  <code>http</code>, <code>data:</code> and other URLs are ignored. The image is requested without a referrer.</li>
+<li>The claim is read at sign-in, like the name: a new picture, or a changed setting, shows after the
+  next sign-in. It comes with the <code>profile</code> scope, from the UserInfo endpoint or, with
+  <code>claimsFromIDToken</code>, from the ID token.</li>
+<li>Only your own picture is shown, to you. It is kept with your session, not in the list of users.</li>
+</ul>
+<p>Without a picture, or when it does not load, the button shows your initials. GitLab and GitHub
+providers, basic and simple auth always show initials.</p>
 <h2 id="access-policies">Access policies<a class="headerlink" href="#access-policies" title="Permanent link"> ¶</a></h2>
 <p>Which networks somebody's devices may reach can depend on who they are. The networks are configured
 under <code>vpn.policies</code> (see <a href="../configuration/">Configuration</a>), and a rule per policy decides who is
