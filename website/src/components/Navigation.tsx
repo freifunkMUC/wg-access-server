@@ -103,6 +103,21 @@ export function initialsOf(name: string): string {
   return picked.join('').toUpperCase();
 }
 
+// pictureSrc is what the avatar may load: an absolute https URL without
+// credentials, whitespace, quotes or the like. The server checks the same and
+// which host it is; this is the second line, for an <img src> and nothing else.
+export function pictureSrc(url: string | undefined): string | undefined {
+  if (!url || url.length > 2048 || !/^https:\/\/(?![/?#])[\w!#$%&()*+,\-./:;=?@[\]~]+$/i.test(url)) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // AccountMenu collects everything that is about your own account behind one
 // button: who you are signed in as, the settings, and signing out.
 function AccountMenu() {
@@ -124,8 +139,13 @@ function AccountMenu() {
         aria-expanded={open ? 'true' : undefined}
         onClick={(event) => setAnchorEl(event.currentTarget)}
       >
+        {/* the initials stand in when there is no picture or it does not load */}
         <Avatar
           aria-hidden="true"
+          src={pictureSrc(info?.userPictureUrl)}
+          alt=""
+          // the host of the picture does not need to know which page shows it
+          slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
           sx={{ width: 32, height: 32, fontSize: 14, bgcolor: 'secondary.main', color: 'secondary.contrastText' }}
         >
           {initialsOf(name)}

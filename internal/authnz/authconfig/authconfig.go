@@ -62,6 +62,10 @@ func (c *AuthConfig) Validate() error {
 		}
 	}
 
+	if err := c.validatePictureOrigins(); err != nil {
+		return err
+	}
+
 	// The name is how a user's identity says where it came from: the admin
 	// rule of the built-in sign-in, the OIDC access claim and the second
 	// factor all look it up by name. An identity provider named like the

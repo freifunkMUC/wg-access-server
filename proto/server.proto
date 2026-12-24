@@ -66,6 +66,9 @@ message InfoRes {
   string user_provider = 27;
   // the configured look of the web UI, unset for the default one
   Branding branding = 28;
+  // https URL of this session's own profile picture, on an origin the
+  // provider's pictureOrigins allow. Empty otherwise; the UI shows initials.
+  string user_picture_url = 29;
 }
 
 message Branding {

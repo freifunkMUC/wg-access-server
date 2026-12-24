@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import Navigation, { initialsOf } from './Navigation';
+import Navigation, { initialsOf, pictureSrc } from './Navigation';
 import { AppState } from '../AppState';
 import { InfoRes } from '../sdk/server_pb';
 
@@ -57,6 +57,95 @@ describe('Navigation', () => {
     expect(initialsOf('alice.example@example.test')).toBe('AT');
     expect(initialsOf('')).toBe('?');
     expect(initialsOf('😀x')).toBe('😀X');
+  });
+
+  describe('picture', () => {
+    const picture = 'https://images.example.com/alice.png';
+    const named = { subject: 'alice', userDisplayName: 'Alice Example' };
+    const avatar = () => screen.getByLabelText('Your account');
+
+    // jsdom loads no images: the stand-in answers for the one MUI preloads with
+    const referrerPolicies: string[] = [];
+    function loadImages(outcome: 'onload' | 'onerror') {
+      vi.stubGlobal(
+        'Image',
+        class {
+          onload?: () => void;
+          onerror?: () => void;
+          referrerPolicy?: string;
+          set src(_: string) {
+            referrerPolicies.push(this.referrerPolicy ?? '');
+            queueMicrotask(() => this[outcome]?.());
+          }
+        },
+      );
+    }
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('shows the picture of the account, without a referrer', async () => {
+      loadImages('onload');
+      renderNavigation({ ...named, userPictureUrl: picture });
+
+      await waitFor(() => expect(referrerPolicies).toContain('no-referrer'));
+      const img = avatar().querySelector('img');
+      expect(img?.getAttribute('src')).toBe(picture);
+      expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer');
+      expect(img?.getAttribute('alt')).toBe('');
+      expect(avatar().textContent).toBe('');
+    });
+
+    it('falls back to the initials when the picture does not load', async () => {
+      loadImages('onerror');
+      renderNavigation({ ...named, userPictureUrl: picture });
+
+      await waitFor(() => expect(avatar().textContent).toBe('AE'));
+      expect(avatar().querySelector('img')).toBeNull();
+    });
+
+    it('shows the initials without a picture', () => {
+      renderNavigation({ ...named, userPictureUrl: '' });
+      expect(avatar().querySelector('img')).toBeNull();
+      expect(avatar().textContent).toBe('AE');
+    });
+
+    it.each([
+      'http://images.example.com/a.png',
+      'data:image/svg+xml,<svg onload=alert(1)>',
+      'data:image/png;base64,AAAA',
+      'blob:https://images.example.com/1',
+      'javascript:alert(1)',
+      'JaVaScRiPt:alert(1)',
+      'java\tscript:alert(1)',
+      ' https://images.example.com/a.png',
+      'https://images.example.com/a.png\n',
+      'https://images.example.com/a b',
+      'https://images.example.com/a\u00a0b',
+      'https://images.example.com/\u202egnp.exe',
+      'https://im\u00e4ges.example.com/a.png',
+      '//images.example.com/a.png',
+      '/a.png',
+      'https:images.example.com',
+      'https:///a.png',
+      'https://a@images.example.com/a.png',
+      'https://images.example.com\\@evil.example/a.png',
+      'https://images.example.com/"><script>alert(1)</script>',
+      "https://images.example.com/'onerror='alert(1)",
+      'https://images.example.com/<svg>',
+      'https://images.example.com/){background:url(x)}',
+      `https://images.example.com/${'a'.repeat(3000)}`,
+    ])('never loads %j', (value) => {
+      expect(pictureSrc(value)).toBeUndefined();
+      renderNavigation({ ...named, userPictureUrl: value });
+      expect(document.querySelector('img, script, svg[onload]')).toBeNull();
+      expect(avatar().textContent).toBe('AE');
+    });
+
+    // encoded characters stay encoded, in an attribute
+    it('keeps an encoded URL as it is', () => {
+      const encoded = 'https://images.example.com/%22%3E%3Cscript%3E?a=1&b=%0a';
+      expect(pictureSrc(encoded)).toBe(encoded);
+    });
   });
 
   describe('menu header', () => {

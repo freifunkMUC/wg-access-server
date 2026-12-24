@@ -11,7 +11,7 @@ import (
 func serveWith(t *testing.T, request *http.Request) http.Header {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	SecurityHeadersMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	SecurityHeadersMiddleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(recorder, request)
 	return recorder.Result().Header
@@ -59,5 +59,23 @@ func TestStrictTransportSecurityOnlyOverTLS(t *testing.T) {
 	secure.TLS = &tls.ConnectionState{}
 	if got := serveWith(t, secure).Get("Strict-Transport-Security"); got == "" {
 		t.Error("no Strict-Transport-Security on a TLS request")
+	}
+}
+
+// Profile pictures widen img-src by the configured origins, and nothing else.
+func TestImageOriginsOnlyWidenImgSrc(t *testing.T) {
+	policy := func(origins ...string) string {
+		recorder := httptest.NewRecorder()
+		SecurityHeadersMiddleware(origins...)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
+			ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+		return recorder.Result().Header.Get("Content-Security-Policy")
+	}
+
+	before := policy()
+	after := policy("https://images.example.com", "https://cdn.example.com:8443")
+	want := strings.Replace(before, "img-src 'self' data:;",
+		"img-src 'self' data: https://images.example.com https://cdn.example.com:8443;", 1)
+	if after != want || after == before {
+		t.Errorf("Content-Security-Policy = %q, want %q", after, want)
 	}
 }

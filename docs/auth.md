@@ -119,6 +119,10 @@ auth:
     claimsFromIDToken: false
     # require this claim to be "true" to allow access for the user
     accessClaim: "access"
+    # Show profile pictures from these origins, see "Profile pictures" below.
+    # Leave out to show initials only.
+    pictureOrigins:
+      - "https://identity.example.com"
   gitlab:
     name: "My Gitlab Backend"
     baseURL: "https://mygitlab.example.com"
@@ -152,6 +156,33 @@ auth:
       - my-org/vpn-admins
     adminUsers: []
 ```
+
+## Profile pictures
+
+The account button can show the picture an OIDC provider sends in the `picture` claim. It is off by
+default: the browser loads the picture from where the claim points, so that host sees the address of
+everybody who opens the web UI. To turn it on, list the origins pictures may come from:
+
+```yaml
+auth:
+  oidc:
+    pictureOrigins:
+      - "https://identity.example.com"
+```
+
+- An origin is `https://host` or `https://host:port`, without a path or wildcard. It does not have to
+  be the issuer's: Google, for example, serves them from `https://lh3.googleusercontent.com`.
+- The listed origins are added to `img-src` of the `Content-Security-Policy`, and nothing else is.
+  If the picture host redirects, list the target of the redirect as well.
+- The claim is used if it is a plain `https` URL of at most 2048 characters on a listed origin.
+  `http`, `data:` and other URLs are ignored. The image is requested without a referrer.
+- The claim is read at sign-in, like the name: a new picture, or a changed setting, shows after the
+  next sign-in. It comes with the `profile` scope, from the UserInfo endpoint or, with
+  `claimsFromIDToken`, from the ID token.
+- Only your own picture is shown, to you. It is kept with your session, not in the list of users.
+
+Without a picture, or when it does not load, the button shows your initials. GitLab and GitHub
+providers, basic and simple auth always show initials.
 
 ## Access policies
 
