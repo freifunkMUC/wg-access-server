@@ -258,6 +258,7 @@ Prometheus metrics are served at `/metrics`, on the same ports as the web UI. **
 sign-in unless you set up basic auth for it**, and it shows the exact version of wg-access-server and
 of Go it was built with - which tells anybody whether an installation is out of date. Protect it with
 `metrics.basicAuth` (below) or keep it out of reach of the internet, e.g. in your reverse proxy.
+Per-device metrics are only served with `metrics.basicAuth` set.
 
 - Endpoint: `/metrics` on the HTTP/HTTPS server.
 - Exposed metrics include:
@@ -272,11 +273,13 @@ of Go it was built with - which tells anybody whether an installation is out of 
   - `wg_access_server_device_metrics_scrape_error`: 1 if the last scrape could not read devices from storage
   - `wg_access_server_device_metrics_series_dropped`: devices left out of the per-device metrics in the last scrape
 
-`EnableMetadata` is on by default so the UI always shows last handshake/bytes, while `EnableDeviceMetrics` defaults to `false` so Prometheus doesn't see device-level data unless you opt in. When both flags are enabled, device-specific metrics are exported. Set `metrics.basicAuth.username` and `metrics.basicAuth.passwordHash` (bcrypt) to protect the `/metrics` endpoint with HTTP Basic Auth.
+`EnableMetadata` is on by default so the UI always shows last handshake/bytes, while `EnableDeviceMetrics` defaults to `false` so Prometheus doesn't see device-level data unless you opt in. Device-specific metrics are exported when both flags are enabled and `metrics.basicAuth.username` and `metrics.basicAuth.passwordHash` (bcrypt) protect the `/metrics` endpoint with HTTP Basic Auth; without them only the aggregates are served.
+
+**Upgrading:** earlier versions also served the per-device metrics without authentication. If you scrape them, set `metrics.basicAuth` and give Prometheus the credentials, also where a proxy or network policy protects `/metrics`.
 
 The per-device metrics carry user controlled label values: the device name as users typed it and the owner's identity from your auth provider. Two things follow from that.
 
-- **They expose who uses the VPN and when.** Enable them only where that is acceptable, and protect `/metrics` with basic auth (or a network policy) — the endpoint is unauthenticated otherwise.
+- **They expose who uses the VPN and when.** Enable them only where that is acceptable.
 - **Every device adds four time series.** Unless `maxDevicesPerUser` is set, nothing limits how many devices a user may create, so `metrics.maxDeviceSeries` caps how many devices get their own labels; it defaults to `1000`. Beyond the cap devices are dropped in a stable order and counted in `wg_access_server_device_metrics_series_dropped`, while the aggregate metrics stay complete. Set it to `0` to export only the aggregates, or to a negative value to remove the cap. Names longer than 128 bytes are truncated, and devices whose labels collide after truncation are dropped rather than failing the scrape.
 
 ## Security

@@ -140,7 +140,7 @@ func (cmd *servecmd) ReadConfig() *config.AppConfig {
 		}
 	}
 	if cmd.AppConfig.EnableMetadata && cmd.AppConfig.EnableDeviceMetrics && cmd.AppConfig.Metrics.MaxDeviceSeries != 0 && !metricsAuthEnabled {
-		logrus.Warn("Per-device metrics are exposed on the unauthenticated /metrics endpoint: device names and owner identities are readable by anyone who can reach it")
+		logrus.Warn("Per-device metrics are not served, only the aggregates: they name devices and owners and need basic auth on /metrics (metrics.basicAuth)")
 	}
 
 	if !cmd.AppConfig.HttpEnabled && !cmd.AppConfig.HTTPS.Enabled {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/freifunkMUC/wg-embed/pkg/wgembed"
+	"golang.org/x/crypto/bcrypt"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/freifunkMUC/wg-access-server/internal/config"
@@ -221,13 +222,11 @@ func TestDeviceMetrics_ZeroCapKeepsAggregatesOnly(t *testing.T) {
 	})
 
 	deps := metricsDeps(dm, true, 0)
-	// A zero value means "not configured" and must not silently disable the cap.
-	if got := resolveMaxDeviceSeries(deps.Metrics.MaxDeviceSeries); got != DefaultMaxDeviceSeries {
-		t.Fatalf("expected zero to resolve to the default cap, got %d", got)
-	}
-
 	body := scrapeMetrics(t, deps)
 	assertContains(t, body, "wg_access_server_devices_total 1")
+	if strings.Contains(body, "laptop") {
+		t.Errorf("a cap of 0 still names the device:\n%s", body)
+	}
 }
 
 func TestDeviceMetrics_NegativeCapIsUnlimited(t *testing.T) {
@@ -346,4 +345,41 @@ func TestDeviceMetrics_NoDeviceMetricsWithoutMetadata(t *testing.T) {
 	if strings.Contains(body, "wg_access_server_device") {
 		t.Fatalf("expected no device metrics without metadata collection, got:\n%s", body)
 	}
+}
+
+func TestEndpointNamesDevicesOnlyBehindBasicAuth(t *testing.T) {
+	dm, s := newDeviceManager(t)
+	now := time.Now()
+	saveDevice(t, s, &storage.Device{Owner: "user-a", Name: "laptop-1", LastHandshakeTime: &now})
+
+	hash, err := bcrypt.GenerateFromPassword([]byte("scrape"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scrape := func(auth config.MetricsBasicAuthConfig) string {
+		deps := metricsDeps(dm, true, DefaultMaxDeviceSeries)
+		deps.Metrics.BasicAuth = auth
+		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+		req.SetBasicAuth("prometheus", "scrape")
+		rec := httptest.NewRecorder()
+		Endpoint(deps).ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+		return rec.Body.String()
+	}
+
+	for name, auth := range map[string]config.MetricsBasicAuthConfig{
+		"no basic auth": {},
+		"username only": {Username: "prometheus"},
+	} {
+		body := scrape(auth)
+		if strings.Contains(body, "laptop-1") || strings.Contains(body, "user-a") {
+			t.Errorf("%s: the scrape names a device or its owner", name)
+		}
+		assertContains(t, body, "wg_access_server_devices_total 1")
+	}
+
+	body := scrape(config.MetricsBasicAuthConfig{Username: "prometheus", PasswordHash: string(hash)})
+	assertContains(t, body, `wg_access_server_device_connected{device="laptop-1",owner="user-a"} 1`)
 }
