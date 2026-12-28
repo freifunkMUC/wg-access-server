@@ -244,6 +244,18 @@ branding:
 
 The footer that names the developers and links to the source is always shown.
 
+## Health checks
+
+The web server answers two checks without a sign-in, both with `200 ok` or `500 ping failed`:
+
+| Path | Checks | Use it for |
+| --- | --- | --- |
+| `/health` | storage and the WireGuard interface | readiness, monitoring |
+| `/health/live` | the WireGuard interface | liveness |
+
+A restart drops every tunnel and does not bring a database back, so whatever restarts the server
+should ask `/health/live`.
+
 ## The Config File (config.yaml)
 
 Here's an example config file to get started with.
