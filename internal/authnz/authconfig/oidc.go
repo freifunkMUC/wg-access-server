@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/casbin/govaluate"
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -48,42 +50,111 @@ type OIDCConfig struct {
 }
 
 func (c *OIDCConfig) Provider() *authruntime.Provider {
-	// The context for the oidc.Provider must be long-lived for verifying ID tokens later-on
-	ctx := context.Background()
-	provider, err := oidc.NewProvider(ctx, c.Issuer)
-	if err != nil {
-		panic(fmt.Errorf("failed to create OIDC provider: %w", err))
-	}
-	verifier := provider.Verifier(&oidc.Config{ClientID: c.ClientID})
-
 	c.Scopes = ensureScopes(c.Scopes, c.EmailDomains)
-
-	oauthConfig := &oauth2.Config{
-		RedirectURL:  c.RedirectURL,
-		ClientID:     c.ClientID,
-		ClientSecret: c.ClientSecret,
-		Scopes:       c.Scopes,
-		Endpoint:     provider.Endpoint(),
-	}
 
 	redirectURL, err := url.Parse(c.RedirectURL)
 	if err != nil {
 		panic(fmt.Errorf("redirect URL is not valid: %s: %w", c.RedirectURL, err))
 	}
 
-	pkce := supportsPKCE(provider)
+	// Discovery is tried right away, so that a mistake shows in the log at
+	// start-up. A provider that is down must not keep the VPN from starting:
+	// the next sign-in asks again.
+	discovery := &oidcDiscovery{config: c}
+	if _, err := discovery.connect(); err != nil {
+		logrus.Errorf("OIDC provider %q: %v; trying again at the next sign-in", c.Name, err)
+	}
 
 	return &authruntime.Provider{
 		Type: OIDCAuthProvider,
 		Name: c.Name,
 		Invoke: func(w http.ResponseWriter, r *http.Request, runtime *authruntime.ProviderRuntime) {
-			c.loginHandler(runtime, oauthConfig, pkce)(w, r)
+			connection, err := discovery.connect()
+			if err != nil {
+				providerUnavailable(w, err)
+				return
+			}
+			c.loginHandler(runtime, connection.oauthConfig, connection.pkce)(w, r)
 		},
 		RegisterRoutes: func(router *mux.Router, runtime *authruntime.ProviderRuntime) error {
-			router.HandleFunc(redirectURL.Path, c.callbackHandler(runtime, oauthConfig, provider, verifier))
+			router.HandleFunc(redirectURL.Path, func(w http.ResponseWriter, r *http.Request) {
+				connection, err := discovery.connect()
+				if err != nil {
+					providerUnavailable(w, err)
+					return
+				}
+				c.callbackHandler(runtime, connection.oauthConfig, connection.provider, connection.verifier)(w, r)
+			})
 			return nil
 		},
 	}
+}
+
+var (
+	// discoveryTimeout bounds one request to the identity provider.
+	discoveryTimeout = 10 * time.Second
+	// discoveryRetryAfter is how long a failed discovery is remembered, so
+	// that sign-in requests do not queue up behind a provider that is down.
+	discoveryRetryAfter = 5 * time.Second
+)
+
+// oidcConnection is what the discovery document of a provider gives.
+type oidcConnection struct {
+	provider    *oidc.Provider
+	verifier    *oidc.IDTokenVerifier
+	oauthConfig *oauth2.Config
+	pkce        bool
+}
+
+// oidcDiscovery asks the provider until it has answered once.
+type oidcDiscovery struct {
+	config *OIDCConfig
+
+	mu         sync.Mutex
+	connection *oidcConnection
+	err        error
+	failedAt   time.Time
+}
+
+func (d *oidcDiscovery) connect() (*oidcConnection, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.connection != nil {
+		return d.connection, nil
+	}
+	if d.err != nil && time.Since(d.failedAt) < discoveryRetryAfter {
+		return nil, d.err
+	}
+
+	// The context for the oidc.Provider must be long-lived for verifying ID tokens later-on
+	ctx := oidc.ClientContext(context.Background(), &http.Client{Timeout: discoveryTimeout})
+	provider, err := oidc.NewProvider(ctx, d.config.Issuer)
+	if err != nil {
+		d.err, d.failedAt = fmt.Errorf("failed to create OIDC provider: %w", err), time.Now()
+		return nil, d.err
+	}
+
+	d.connection = &oidcConnection{
+		provider: provider,
+		verifier: provider.Verifier(&oidc.Config{ClientID: d.config.ClientID}),
+		oauthConfig: &oauth2.Config{
+			RedirectURL:  d.config.RedirectURL,
+			ClientID:     d.config.ClientID,
+			ClientSecret: d.config.ClientSecret,
+			Scopes:       d.config.Scopes,
+			Endpoint:     provider.Endpoint(),
+		},
+		pkce: supportsPKCE(provider),
+	}
+	d.err = nil
+	return d.connection, nil
+}
+
+// providerUnavailable answers a sign-in while the discovery fails.
+func providerUnavailable(w http.ResponseWriter, err error) {
+	logrus.Warn(fmt.Errorf("OIDC sign-in not possible: %w", err))
+	http.Error(w, "The identity provider cannot be reached, try again in a moment", http.StatusServiceUnavailable)
 }
 
 // supportsPKCE says whether the provider takes a PKCE code challenge. It is

@@ -157,6 +157,12 @@ auth:
     adminUsers: []
 ```
 
+### While the identity provider is unreachable
+
+The server starts even if an OIDC or GitLab provider does not answer. It logs an error, and the
+sign-in asks the provider again until it has answered; until then it replies with `503`. A wrong
+`issuer` or `baseURL` shows up the same way, so check the log after changing it.
+
 ## Profile pictures
 
 The account button can show the picture an OIDC provider sends in the `picture` claim. It is off by

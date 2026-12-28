@@ -41,6 +41,8 @@ type fakeIDP struct {
 	verifier string
 	// tokenFails makes the token endpoint refuse the code
 	tokenFails bool
+	// discoveryDown makes the discovery document unavailable
+	discoveryDown bool
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
@@ -56,6 +58,10 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	t.Cleanup(idp.server.Close)
 
 	handler.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		if idp.discoveryDown {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
 		discovery := map[string]interface{}{
 			"issuer":                                idp.server.URL,
 			"authorization_endpoint":                idp.server.URL + "/auth",
