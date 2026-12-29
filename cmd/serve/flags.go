@@ -18,7 +18,7 @@ func Register(app *kingpin.Application) *servecmd {
 	cli.Flag("admin-password", "Admin password (provide plaintext, stored in-memory only)").Envar("WG_ADMIN_PASSWORD").StringVar(&cmd.AppConfig.AdminPassword)
 	cli.Flag("admin-password-file", "Read the admin password from this file (e.g. a Docker secret); exclusive with --admin-password").Envar("WG_ADMIN_PASSWORD_FILE").StringVar(&cmd.AdminPasswordFile)
 	cli.Flag("port", "The port that the web ui server will listen on").Envar("WG_PORT").Default("8000").IntVar(&cmd.AppConfig.Port)
-	cli.Flag("external-host", "The external origin of the server (e.g. https://mydomain.com)").Envar("WG_EXTERNAL_HOST").StringVar(&cmd.AppConfig.ExternalHost)
+	cli.Flag("external-host", "The host name clients reach the server under, without scheme or port (e.g. vpn.example.com)").Envar("WG_EXTERNAL_HOST").StringVar(&cmd.AppConfig.ExternalHost)
 	cli.Flag("storage", "The storage backend connection string").Envar("WG_STORAGE").Default("memory://").StringVar(&cmd.AppConfig.Storage)
 	cli.Flag("trusted-proxies", "Networks that requests reach this server through (CIDR or address); only their X-Forwarded-For is believed").Envar("WG_TRUSTED_PROXIES").StringsVar(&cmd.AppConfig.TrustedProxies)
 	cli.Flag("enable-metadata", "Enable metadata collection (i.e. metrics)").Envar("WG_ENABLE_METADATA").Default("true").BoolVar(&cmd.AppConfig.EnableMetadata)
