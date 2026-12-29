@@ -188,6 +188,9 @@ func (d *UserService) RevokeAccess(ctx context.Context, request *connect.Request
 // business and not ours to refuse at sign-in.
 const minPasswordLength = 10
 
+// maxPasswordBytes is all that bcrypt, which stores the password, takes.
+const maxPasswordBytes = 72
+
 // ChangePassword replaces the password of whoever is asking. Only the built-in
 // providers have one to change - with an identity provider the password is
 // theirs - and only the person themselves can: an admin who wants somebody out
@@ -214,6 +217,11 @@ func (d *UserService) ChangePassword(ctx context.Context, request *connect.Reque
 	if len(req.GetNewPassword()) < minPasswordLength {
 		return nil, connect.NewError(connect.CodeInvalidArgument,
 			fmt.Errorf("the new password has to be at least %d characters", minPasswordLength))
+	}
+	// Said here: the hash refuses a longer one, and that was an internal error.
+	if len(req.GetNewPassword()) > maxPasswordBytes {
+		return nil, connect.NewError(connect.CodeInvalidArgument,
+			fmt.Errorf("the new password can be at most %d bytes long", maxPasswordBytes))
 	}
 
 	if err := d.Passwords.Change(user.Subject, req.GetCurrentPassword(), req.GetNewPassword()); err != nil {

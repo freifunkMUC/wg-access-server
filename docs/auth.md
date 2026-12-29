@@ -52,7 +52,9 @@ auth:
     # Mark the session cookie as Secure so browsers only send it over HTTPS.
     # Defaults to false, because the web UI is also served over plain HTTP on
     # `port` - enabling this while users reach the UI over http:// silently
-    # breaks login. Turn it on when the UI is only reachable via HTTPS.
+    # breaks login. Turn it on when the UI is only reachable via HTTPS, also
+    # behind a proxy that terminates TLS. WG_SESSION_COOKIE_SECURE=true or
+    # --session-cookie-secure does the same.
     secure: false
   simple:
     # Users is a list of htpasswd encoded username:password pairs
@@ -251,17 +253,28 @@ Somebody signed in that way can now set their own instead, under *Account settin
 - What they set is kept as a bcrypt hash in the `users` table, together with the configured entry it
   was set against. While that entry is unchanged, their password is the one that counts and the
   configured one stops working.
+- While the database cannot be read, nobody listed in the config file signs in with a password and
+  no action that asks for one goes through: the server cannot tell whether the configured password
+  is still the one that counts, and does not guess.
 - **An admin editing the entry in the config file takes it back**: the stored password was set
   against an entry that is no longer there, so it is ignored and the configured password counts
   again. That is how a password is reset - there is no other way in, by design.
+- **The admin account from `adminPassword` follows the same rule**, with the configured password as
+  its entry: once the admin has set a password of their own, that one signs in and `adminPassword`
+  does not, also after a restart and on every replica. To take it back, set a *different*
+  `adminPassword` - starting again with the same one changes nothing. The server says at start when
+  the admin has a password of their own.
 - Changing it **ends every other session** of that person **and revokes their API tokens**.
   Whoever knew the old password may be holding a session, or have made a token with it.
+  A sign-in with the old password that is under way at that moment, or still waiting for its second
+  factor, gets no session either and is asked to sign in again.
 - It is stored as **bcrypt**, which salts every hash itself: the salt is part of the stored string,
   so the same password set by two people does not look the same, and one precomputed set of hashes
   cannot be tried against the whole table. The configured entries are whatever an admin wrote -
   `htpasswd` also writes unsalted SHA-1 (`{SHA}`), which is why `htpasswd -nB` (bcrypt) is the one
   to use there.
-- A password set here has to be at least 10 characters. The configured entries are not held to that:
+- A password set here has to be at least 10 characters and at most 72 bytes, which is all bcrypt
+  takes. The configured entries are not held to that:
   those are an admin's business, and refusing them at sign-in would lock people out.
 - **Five wrong passwords** - here, when turning the second factor off or when replacing the recovery
   codes - stop the password from being checked for 15 minutes after the last wrong one. A stolen
@@ -313,6 +326,10 @@ no `externalHost` configured, the request's host is used instead, and the server
 a passkey registered under one name is not offered under another, so whoever registers one through a
 second name - or through a proxy that passes a different `Host` on - ends up with a credential the
 sign-in page will not ask for.
+
+The port of the site is taken from the request when `externalHost` has none, but only from a request
+for that same host. If the web UI is reached on another port than 443 through a proxy that does not
+pass the `Host` header on, write the port into `externalHost` (`vpn.example.com:8443`).
 
 ## Two-factor authentication
 
@@ -585,14 +602,23 @@ Parallel requests do not shorten the wait: for each username, one client address
 one password check at a time and further requests queue behind it. Clients at other addresses are not
 queued behind them. Behind a reverse proxy, set `trustedProxies`; otherwise all clients share the
 proxy's address and therefore one queue, so that somebody sending many requests for a username delays
-everybody else signing in with it.
+everybody else signing in with it. The same holds for everybody behind one NAT address and for one IPv6
+/64 - which, with the default `vpn.cidrv6`, is all VPN clients reaching the web UI over IPv6.
+
+The queues are short. Three requests for one username from one client address are let in, eight from one
+client address over all usernames and 256 in total; a request waits a minute at most. One beyond that is
+answered with `429 Too Many Requests` and a `Retry-After` header **without its password being checked**:
+it is not a failed attempt, costs nobody a guess and does not lengthen the delay. Somebody sharing an
+address with a person sending such requests can therefore be asked to try again, or wait up to half a
+minute, but no longer. A request whose client has gone away is dropped from the queue unchecked.
 
 The second step is different: after 10 wrong codes or passkeys it is refused for 15 minutes after the
 last wrong one, and the right password does not give the attempts back. A delay alone is not enough
 there, because six digits are only a million guesses and parallel requests all wait at once. Only
 somebody who knows the password can use up these attempts, so the limit cannot lock anybody else out.
 
-Usernames longer than 256 bytes are refused without being counted or logged.
+Usernames longer than 256 bytes and passwords longer than 1024 bytes are refused without being checked,
+counted or logged.
 
 There is deliberately no lockout after N wrong passwords: it would let anyone keep the admin account
 locked simply by failing to log in on purpose. The failure counters are also kept per username rather than per client

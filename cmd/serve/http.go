@@ -44,6 +44,24 @@ const (
 	idleTimeout       = 2 * time.Minute
 )
 
+// writeTimeout ends a response whose client stopped reading it, which none of
+// the above does. It runs from the start of the request, so it has to leave
+// room for reading it, for a sign-in waiting its turn (a minute at most) and
+// for sending the web UI over a slow line. A variable for the tests.
+var writeTimeout = 5 * time.Minute
+
+// newServer returns a server with the timeouts above.
+func newServer(address string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              address,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+	}
+}
+
 // newRouter builds the web server: the endpoints anyone may reach, and
 // behind the authentication middleware the API and the web UI.
 // policiesOf returns the access policies the identity provider put somebody
@@ -77,18 +95,22 @@ func twoFactorIssuer(conf *config.AppConfig) string {
 }
 
 // storedPasswords lets the built-in providers check a password a user set for
-// themselves. A user who never signed in, or a storage that cannot be read,
-// simply has none - the configured entry then decides, as it did before.
+// themselves. A user who never signed in simply has none - the configured
+// entry then decides. A storage that cannot be read is not that case: the
+// configured entry may be the very password somebody replaced.
 type storedPasswords struct {
 	storage storage.Storage
 }
 
-func (s storedPasswords) UserPassword(subject string) (string, string) {
+func (s storedPasswords) UserPassword(subject string) (string, string, error) {
 	user, err := s.storage.GetUser(subject)
-	if err != nil || user == nil {
-		return "", ""
+	if errors.Is(err, storage.ErrUserNotFound) || (err == nil && user == nil) {
+		return "", "", nil
 	}
-	return user.PasswordHash, user.PasswordFrom
+	if err != nil {
+		return "", "", err
+	}
+	return user.PasswordHash, user.PasswordFrom, nil
 }
 
 func recordLogin(storageBackend storage.Storage, deviceManager *devices.DeviceManager) func(*authsession.Identity) {
@@ -261,6 +283,8 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 	var passkeys *users.Passkeys
 	if conf.Auth.ConfiguredEntries() > 0 {
 		passwords = users.NewPasswords(storageBackend, conf.Auth.ConfiguredEntry, authconfig.PasswordMatches)
+		passwords.UseSameEntry(authconfig.SameEntry)
+		noteOwnAdminPassword(conf, storageBackend)
 		// The issuer is what an authenticator app lists the account under.
 		twoFactor = users.NewTwoFactor(storageBackend, passwords, twoFactorIssuer(conf))
 		passkeys = users.NewPasskeys(storageBackend,
@@ -314,7 +338,9 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 	// Static website
 	site.PathPrefix("/").Handler(web.Router())
 
-	return router, nil
+	// around the router rather than in it: the router answers some requests
+	// itself, before any of its middleware runs
+	return limitRequestBodies(router), nil
 }
 
 // listenAndServe serves the web UI until a signal arrives or a listener fails.
@@ -329,13 +355,7 @@ func listenAndServe(conf *config.AppConfig, handler http.Handler, stopBackground
 	if conf.HttpEnabled {
 		address := fmt.Sprintf("%s:%d", conf.HttpHost, conf.Port)
 
-		httpSrv = &http.Server{
-			Addr:              address,
-			Handler:           handler,
-			ReadHeaderTimeout: readHeaderTimeout,
-			ReadTimeout:       readTimeout,
-			IdleTimeout:       idleTimeout,
-		}
+		httpSrv = newServer(address, handler)
 
 		go func() {
 			logrus.Infof("Web UI listening on http://%v", address)
@@ -361,15 +381,8 @@ func listenAndServe(conf *config.AppConfig, handler http.Handler, stopBackground
 			return fmt.Errorf("failed to load TLS certificate: %w", err)
 		}
 
-		httpsSrv = &http.Server{
-			Addr:      httpsAddress,
-			Handler:   handler,
-			TLSConfig: tlsConfig,
-			// see readHeaderTimeout
-			ReadHeaderTimeout: readHeaderTimeout,
-			ReadTimeout:       readTimeout,
-			IdleTimeout:       idleTimeout,
-		}
+		httpsSrv = newServer(httpsAddress, handler)
+		httpsSrv.TLSConfig = tlsConfig
 
 		go func() {
 			logrus.Infof("Web UI listening on https://%v", httpsAddress)

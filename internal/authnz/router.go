@@ -143,7 +143,8 @@ func New(config authconfig.AuthConfig, claimsMiddleware authsession.ClaimsMiddle
 	}
 
 	router.HandleFunc("/signin", func(w http.ResponseWriter, r *http.Request) {
-		if r.FormValue("signout") != "1" && !config.DesiresSignInPage() && len(providers) == 1 {
+		// from the URL only: reading the form would parse whatever body came along
+		if r.URL.Query().Get("signout") != "1" && !config.DesiresSignInPage() && len(providers) == 1 {
 			// we only have one provider, so jump directly to that
 			providers[0].Invoke(w, r, runtime)
 			return

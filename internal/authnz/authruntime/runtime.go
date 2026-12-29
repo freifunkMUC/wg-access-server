@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/gorilla/sessions"
+	"github.com/sirupsen/logrus"
 )
 
 type Provider struct {
@@ -33,8 +34,9 @@ type ProviderBranding struct {
 type Passwords interface {
 	// UserPassword returns the stored bcrypt hash and the configured entry
 	// that was in effect when it was set. Both empty means the user has set
-	// no password of their own - which is the normal case.
-	UserPassword(subject string) (hash string, from string)
+	// no password of their own - which is the normal case. An error means
+	// that this could not be found out, which is not the same.
+	UserPassword(subject string) (hash string, from string, err error)
 }
 
 // TwoFactor is the second factor of the built-in sign-in. Nil when nothing
@@ -94,9 +96,9 @@ func (p *ProviderRuntime) UsePasswords(passwords Passwords) {
 
 // Password returns the stored password of a user and the configured entry it
 // was set against. Without a store, nobody has one.
-func (p *ProviderRuntime) Password(subject string) (hash string, from string) {
+func (p *ProviderRuntime) Password(subject string) (hash string, from string, err error) {
 	if p.passwords == nil {
-		return "", ""
+		return "", "", nil
 	}
 	return p.passwords.UserPassword(subject)
 }
@@ -208,6 +210,18 @@ func (p *ProviderRuntime) SetSession(w http.ResponseWriter, r *http.Request, s *
 
 func (p *ProviderRuntime) GetSession(r *http.Request) (*authsession.AuthSession, error) {
 	return authsession.GetSession(p.store, p.browserSessions, r)
+}
+
+// TakeBack ends a session that SetSession has just started for this request
+// and withdraws its cookie, for a sign-in that turns out not to stand.
+func (p *ProviderRuntime) TakeBack(w http.ResponseWriter, r *http.Request, s *authsession.AuthSession) {
+	if s.ID != "" && p.browserSessions != nil {
+		if err := p.browserSessions.End(s.ID); err != nil {
+			logrus.Error(fmt.Errorf("failed to end a session that must not stand: %w", err))
+		}
+	}
+	w.Header().Del("Set-Cookie")
+	_ = p.ClearSession(w, r)
 }
 
 func (p *ProviderRuntime) ClearSession(w http.ResponseWriter, r *http.Request) error {

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -202,5 +203,28 @@ func TestChangePasswordWithoutAnyBuiltInProvider(t *testing.T) {
 	}
 	if code := connect.CodeOf(err); code != connect.CodeFailedPrecondition {
 		t.Errorf("code = %s, want %s", code, connect.CodeFailedPrecondition)
+	}
+}
+
+// bcrypt takes 72 bytes. A longer new password failed in the hash and was
+// answered as an internal error, as if the server were broken.
+func TestChangePasswordRefusesAPasswordTooLongToStore(t *testing.T) {
+	service, _, signIn := passwordService(t)
+	ctx := signIn("alice")
+
+	_, err := service.ChangePassword(ctx, connect.NewRequest(&proto.ChangePasswordReq{
+		CurrentPassword: configuredPassword,
+		NewPassword:     strings.Repeat("a", maxPasswordBytes+1),
+	}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("a new password of %d bytes: %v, want %s", maxPasswordBytes+1, err, connect.CodeInvalidArgument)
+	}
+
+	// nothing changed, and the longest one that fits is accepted
+	if _, err := service.ChangePassword(ctx, connect.NewRequest(&proto.ChangePasswordReq{
+		CurrentPassword: configuredPassword,
+		NewPassword:     strings.Repeat("a", maxPasswordBytes),
+	})); err != nil {
+		t.Errorf("a new password of %d bytes was refused: %v", maxPasswordBytes, err)
 	}
 }

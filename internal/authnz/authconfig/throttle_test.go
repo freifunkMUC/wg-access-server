@@ -1,6 +1,7 @@
 package authconfig
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -13,10 +14,11 @@ func recordSleeps(t *testing.T) *[]time.Duration {
 	var mu sync.Mutex
 	slept := []time.Duration{}
 	previous := sleep
-	sleep = func(d time.Duration) {
+	sleep = func(_ context.Context, d time.Duration) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		slept = append(slept, d)
+		return true
 	}
 	t.Cleanup(func() { sleep = previous })
 	return &slept
@@ -112,13 +114,13 @@ func TestWaitSleepsForTheDelay(t *testing.T) {
 	slept := recordSleeps(t)
 	throttle := newLoginThrottle()
 
-	throttle.wait("alice")
+	throttle.wait(context.Background(), "alice")
 	if len(*slept) != 0 {
 		t.Errorf("waited %v without a previous failure", *slept)
 	}
 
 	throttle.recordFailure("alice")
-	throttle.wait("alice")
+	throttle.wait(context.Background(), "alice")
 	if len(*slept) != 1 || (*slept)[0] != loginThrottleBase {
 		t.Errorf("waits = %v, want one wait of %s", *slept, loginThrottleBase)
 	}

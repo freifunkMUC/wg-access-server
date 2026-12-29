@@ -15,8 +15,9 @@ import (
 // Nothing here grants access. The address a request came from is used for the
 // logs, the audit trail and the list of sessions somebody sees of their own -
 // all of which are useless behind a reverse proxy, where every user shares the
-// proxy's address. The login throttle deliberately does not use it and is
-// keyed by username instead, so a forged header cannot skip it.
+// proxy's address. The login throttle counts failures by username, so a forged
+// header cannot skip it; it queues requests by this address, which is why
+// they share one queue behind a proxy that is not listed.
 type TrustedProxies struct {
 	nets []netip.Prefix
 }
@@ -111,7 +112,15 @@ func (t *TrustedProxies) clientAddr(r *http.Request) string {
 		return candidate.Unmap().String()
 	}
 
-	// No usable chain. Some proxies send only this, and it comes from a
+	// A chain that names nobody but our own proxies means the client is one
+	// of them, or inside their networks. X-Real-Ip says nothing then: a proxy
+	// that writes the chain usually passes that header on as the client sent
+	// it, and the client could pick the address it is reported under.
+	if len(chain) > 0 {
+		return ""
+	}
+
+	// No chain at all. Some proxies send only this, and it comes from a
 	// proxy we trust.
 	if real, ok := addrOf(r.Header.Get("X-Real-Ip")); ok && !t.contains(real) {
 		return real.Unmap().String()

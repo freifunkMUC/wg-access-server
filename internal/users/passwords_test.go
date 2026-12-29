@@ -182,3 +182,37 @@ func TestSigningInAgainKeepsTheStoredPassword(t *testing.T) {
 		t.Errorf("the password no longer works after signing in again: %v", err)
 	}
 }
+
+// unreadableUsers is a storage whose users cannot be read.
+type unreadableUsers struct{ storage.Storage }
+
+func (unreadableUsers) GetUser(string) (*storage.User, error) {
+	return nil, errors.New("database unreachable")
+}
+
+// While the storage cannot say whether somebody set a password of their own,
+// the configured one must not count: it may be the one they replaced.
+func TestAnUnreadableStorageDoesNotBringTheConfiguredPasswordBack(t *testing.T) {
+	configured := entry(t, "the-configured-one")
+	p, s := passwords(t, configured)
+	if err := p.Change("alice", "the-configured-one", "what-alice-chose"); err != nil {
+		t.Fatal(err)
+	}
+
+	p.storage = unreadableUsers{s}
+	for range maxWrongPasswords + 1 {
+		err := p.Verify("alice", "the-configured-one")
+		if err == nil {
+			t.Fatal("the configured password is accepted while the stored one cannot be read")
+		}
+		if errors.Is(err, ErrWrongPassword) || errors.Is(err, ErrTooManyAttempts) {
+			t.Fatalf("a failed read is reported as %v, and counted as a wrong password", err)
+		}
+	}
+
+	// once it answers again, nothing was used up
+	p.storage = s
+	if err := p.Verify("alice", "what-alice-chose"); err != nil {
+		t.Errorf("after the failure the password is refused: %v", err)
+	}
+}
