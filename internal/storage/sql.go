@@ -533,8 +533,14 @@ func (s *SQLStorage) DeleteForOwner(owner string) ([]*Device, error) {
 		// loop would reuse one statement, and gorm would keep adding each
 		// device's primary key to the same WHERE until it matches nothing.
 		for _, device := range deleted {
-			if err := tx.Set(silentSetting, true).Delete(device).Error; err != nil {
-				return fmt.Errorf("failed to delete device '%s': %w", device.Name, err)
+			q := tx.Set(silentSetting, true).Delete(device)
+			if q.Error != nil {
+				return fmt.Errorf("failed to delete device '%s': %w", device.Name, q.Error)
+			}
+			// Renamed since it was listed: it is still there under its new
+			// name, and reporting it as deleted would be wrong.
+			if q.RowsAffected == 0 {
+				return fmt.Errorf("device '%s' of user '%s' changed while the devices were deleted - none was", device.Name, device.Owner)
 			}
 		}
 		return nil
@@ -568,6 +574,10 @@ func (s *SQLStorage) BlockForOwner(owner string) ([]*Device, error) {
 				UpdateColumns(map[string]interface{}{"disabled": true})
 			if q.Error != nil {
 				return fmt.Errorf("failed to block device '%s': %w", device.Name, q.Error)
+			}
+			// as in DeleteForOwner: a device that moved is not blocked
+			if q.RowsAffected == 0 {
+				return fmt.Errorf("device '%s' of user '%s' changed while the devices were blocked - none was", device.Name, device.Owner)
 			}
 		}
 		return nil

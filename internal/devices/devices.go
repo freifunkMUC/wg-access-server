@@ -236,6 +236,15 @@ func (d *DeviceManager) usedAddresses() (map[netip.Addr]bool, map[netip.Addr]boo
 }
 
 func (d *DeviceManager) AddDevice(identity *authsession.Identity, name string, publicKey string, presharedKey string, manualIPAssignment bool, manualIPv4Address string, manualIPv6Address string) (*storage.Device, error) {
+	return d.AddDeviceChecked(nil, identity, name, publicKey, presharedKey, manualIPAssignment, manualIPv4Address, manualIPv6Address)
+}
+
+// AddDeviceChecked is AddDevice for a caller whose right to add a device can
+// end while the request waits: stillAllowed is asked under the allocation
+// lock, before anything is saved. Taking somebody's devices away waits for the
+// same lock, so a device is either refused here or seen there - a request that
+// was let in before a revocation cannot add one after it.
+func (d *DeviceManager) AddDeviceChecked(stillAllowed func() error, identity *authsession.Identity, name string, publicKey string, presharedKey string, manualIPAssignment bool, manualIPv4Address string, manualIPv6Address string) (*storage.Device, error) {
 	if err := validateDeviceName(name); err != nil {
 		return nil, err
 	}
@@ -256,6 +265,11 @@ func (d *DeviceManager) AddDevice(identity *authsession.Identity, name string, p
 	// hold across every server replica sharing the database, not just this process.
 	var device *storage.Device
 	err := d.storage.WithAllocationLock(func() error {
+		if stillAllowed != nil {
+			if err := stillAllowed(); err != nil {
+				return err
+			}
+		}
 		var err error
 		device, err = d.addDeviceLocked(identity, name, publicKey, presharedKey, manualIPAssignment, manualIPv4Address, manualIPv6Address)
 		return err
@@ -693,6 +707,10 @@ type AccessChange struct {
 	// ClearExpiresAt removes the expiry, so the device's access no longer
 	// ends. It takes precedence over ExpiresAt.
 	ClearExpiresAt bool
+	// StillAllowed, if set, is asked under the allocation lock before the
+	// change is written, as AddDeviceChecked asks: lifting a block gives
+	// access back, and whoever does it may have lost the right to meanwhile.
+	StillAllowed func() error
 }
 
 // SetDeviceAccess blocks a device from connecting or gives it an expiry date,
@@ -703,6 +721,30 @@ type AccessChange struct {
 // Whether the caller may change this is decided by the API - a user must not
 // be able to lift a block or extend an expiry an admin set on their device.
 func (d *DeviceManager) SetDeviceAccess(user string, name string, change AccessChange) (*storage.Device, error) {
+	// The same lock as blocking every device of a user: read, decide and
+	// write as one step, so that a change of the expiry cannot write back
+	// "not blocked" over a block that came in between, and a rename cannot
+	// move the device away under the write.
+	var changed *storage.Device
+	err := d.storage.WithAllocationLock(func() error {
+		if change.StillAllowed != nil {
+			if err := change.StillAllowed(); err != nil {
+				return err
+			}
+		}
+		var err error
+		changed, err = d.setDeviceAccessLocked(user, name, change)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return changed, nil
+}
+
+// setDeviceAccessLocked does the part of SetDeviceAccess that must not overlap
+// with another change of the device. Callers must hold the allocation lock.
+func (d *DeviceManager) setDeviceAccessLocked(user string, name string, change AccessChange) (*storage.Device, error) {
 	device, err := d.storage.Get(user, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve device: %w", err)
@@ -921,10 +963,21 @@ func (d *DeviceManager) ForgetUser(subject string) error {
 // outcome, so the storage does this in one transaction and reports the
 // removed devices once it has committed.
 func (d *DeviceManager) DeleteDevicesForUser(user string) error {
-	deleted, err := d.storage.DeleteForOwner(user)
+	// Under the allocation lock, which adding and renaming a device hold: a
+	// rename cannot move a device out from under the delete, and a request
+	// to add one that is still waiting runs after this and is refused.
+	var deleted []*storage.Device
+	err := d.storage.WithAllocationLock(func() error {
+		var err error
+		deleted, err = d.storage.DeleteForOwner(user)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to delete the devices of user '%s': %w", user, err)
 	}
+	// No event says so when there was nothing to delete, and a peer that
+	// lost its device some other way must not outlive this.
+	d.Resync()
 
 	logrus.Infof("Deleted %d devices of user '%s'", len(deleted), user)
 	return nil
@@ -946,10 +999,17 @@ func (d *DeviceManager) DisableUser(subject string) error {
 // somebody who may get it back, and their client configurations keep working
 // the moment the block is lifted.
 func (d *DeviceManager) BlockDevicesForUser(user string) (int, error) {
-	blocked, err := d.storage.BlockForOwner(user)
+	// Under the allocation lock, for the reasons DeleteDevicesForUser gives.
+	var blocked []*storage.Device
+	err := d.storage.WithAllocationLock(func() error {
+		var err error
+		blocked, err = d.storage.BlockForOwner(user)
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("failed to block the devices of user '%s': %w", user, err)
 	}
+	d.Resync()
 
 	logrus.Infof("Blocked %d devices of user '%s'", len(blocked), user)
 	return len(blocked), nil
