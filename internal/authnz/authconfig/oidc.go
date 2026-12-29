@@ -251,6 +251,15 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 			return
 		}
 
+		// The provider sends an error instead of a code when the sign-in
+		// was not completed there - somebody pressed "cancel", or may not
+		// use this application. There is nothing to exchange then.
+		if reason := r.FormValue("error"); reason != "" {
+			logrus.Infof("OIDC sign-in was not completed: %s", reason)
+			http.Error(w, "The sign-in with the identity provider was not completed", http.StatusForbidden)
+			return
+		}
+
 		authCode := r.FormValue("code")
 
 		// The calls to the provider below get the timeout the discovery

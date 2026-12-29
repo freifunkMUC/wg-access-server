@@ -228,6 +228,34 @@ func doCallback(t *testing.T, router *mux.Router, state string, cookies []*http.
 	return rec
 }
 
+// Somebody who cancels at the provider, or may not use this application
+// there, comes back with an error and no code. That is not a failure of the
+// provider, and there is nothing to exchange.
+func TestOIDCCancelledSignIn(t *testing.T) {
+	_, provider, runtime, router := newOIDCFlow(t)
+	state, _, cookies := doLogin(t, provider, runtime)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "http://wg-access-server.test/callback?state="+url.QueryEscape(state)+"&error=access_denied", nil)
+	for _, cookie := range cookies {
+		req.AddCookie(cookie)
+	}
+	router.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "not completed")
+	assert.Empty(t, rec.Result().Cookies(), "nobody is signed in")
+
+	// without the state of this browser's sign-in it is not even looked at
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "http://wg-access-server.test/callback?state=forged&error=access_denied", nil)
+	for _, cookie := range cookies {
+		req.AddCookie(cookie)
+	}
+	router.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
 func TestOIDCLoginSendsNonce(t *testing.T) {
 	_, provider, runtime, _ := newOIDCFlow(t)
 
