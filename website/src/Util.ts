@@ -1,7 +1,6 @@
 import { formatDistance } from 'date-fns';
 import timestamp_pb from 'google-protobuf/google/protobuf/timestamp_pb';
 import { toDate } from './Api';
-import { toast } from './components/Toast';
 
 // Errors reaching the UI are either gRPC-web errors, plain Errors or - in
 // theory - anything a rejected promise carries, so narrow instead of casting.
@@ -68,19 +67,6 @@ export function accessRank(device: { disabled?: boolean; expiresAt?: timestamp_p
     return 0;
   }
   return access.blocked ? 2 : 1;
-}
-
-export function setClipboard(text: string) {
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  document.body.appendChild(textarea);
-  textarea.select();
-  document.execCommand('copy');
-  document.body.removeChild(textarea);
-  toast({
-    intent: 'success',
-    text: 'Added to clipboard',
-  });
 }
 
 export interface DownloadOpts {
