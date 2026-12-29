@@ -50,14 +50,14 @@ const info = vi.mocked(grpc.server.info);
 const secret = 'JBSWY3DPEHPK3PXP';
 const uri = `otpauth://totp/vpn.example.com:alice?secret=${secret}&issuer=vpn.example.com`;
 
-function setInfo(overrides: Partial<InfoRes.AsObject> = {}) {
+function setInfo(overrides: Partial<InfoRes> = {}) {
   AppState.setInfo({
     passwordChangeEnabled: true,
     twoFactorEnabled: false,
     authenticatorAppEnabled: false,
     recoveryCodesLeft: 0,
     ...overrides,
-  } as InfoRes.AsObject);
+  } as InfoRes);
 }
 
 describe('two-factor authentication', () => {

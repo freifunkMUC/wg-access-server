@@ -79,14 +79,14 @@ const made = {
   },
 };
 
-function setInfo(overrides: Partial<InfoRes.AsObject> = {}) {
+function setInfo(overrides: Partial<InfoRes> = {}) {
   AppState.setInfo({
     passwordChangeEnabled: true,
     twoFactorEnabled: false,
     authenticatorAppEnabled: false,
     passkeys: 0,
     ...overrides,
-  } as InfoRes.AsObject);
+  } as InfoRes);
 }
 
 describe('passkeys', () => {

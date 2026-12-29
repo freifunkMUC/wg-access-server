@@ -1,14 +1,30 @@
+import { ConnectError } from '@connectrpc/connect';
 import { formatDistance } from 'date-fns';
 import timestamp_pb from 'google-protobuf/google/protobuf/timestamp_pb';
 import { toDate } from './Api';
 
-// Errors reaching the UI are either gRPC-web errors, plain Errors or - in
-// theory - anything a rejected promise carries, so narrow instead of casting.
+// Errors reaching the UI are either errors of the API client, plain Errors or -
+// in theory - anything a rejected promise carries, so narrow instead of casting.
 export function errorMessage(error: unknown): string {
+  // the message itself starts with the code, as in "[permission_denied] ..."
+  if (error instanceof ConnectError) {
+    return error.rawMessage;
+  }
   if (typeof error === 'object' && error !== null && 'message' in error) {
     return String((error as { message: unknown }).message);
   }
   return String(error);
+}
+
+// toJson writes what the API returned as plain JSON. Its int64 values are
+// bigints, which JSON.stringify refuses, and every message carries its type in
+// a field that starts with a dollar sign.
+export function toJson(value: unknown): string {
+  return JSON.stringify(
+    value,
+    (key, field) => (key.startsWith('$') ? undefined : typeof field === 'bigint' ? Number(field) : field),
+    2,
+  );
 }
 
 export function sleep(seconds: number) {

@@ -31,7 +31,7 @@ import { confirm } from '../../components/Present';
 import { toast } from '../../components/Toast';
 import { Device, SetDeviceAccessReq } from '../../sdk/devices_pb';
 import { User } from '../../sdk/users_pb';
-import { accessRank, deviceAccess, errorMessage, formatBytes, lastSeen } from '../../Util';
+import { accessRank, deviceAccess, errorMessage, formatBytes, lastSeen, toJson } from '../../Util';
 import { useLoaded } from '../../hooks';
 import { Loading } from '../../components/Loading';
 import { Error } from '../../components/Error';
@@ -793,7 +793,7 @@ export const AllDevices = observer(function AllDevices() {
         Server Info
       </Typography>
       <code>
-        <pre>{JSON.stringify(AppState.info, null, 2)}</pre>
+        <pre>{toJson(AppState.info)}</pre>
       </code>
 
       {routesDevice && (

@@ -1,4 +1,6 @@
 import { Timestamp } from 'google-protobuf/google/protobuf/timestamp_pb';
+import { createClient } from '@connectrpc/connect';
+import { createGrpcWebTransport } from '@connectrpc/connect-web';
 import { Devices } from './sdk/devices_pb';
 import { Server } from './sdk/server_pb';
 import { Sessions } from './sdk/sessions_pb';
@@ -7,8 +9,10 @@ import { Users } from './sdk/users_pb';
 
 const backend = window.location.origin + '/api';
 
+const transport = createGrpcWebTransport({ baseUrl: backend });
+
 export const grpc = {
-  server: new Server(backend),
+  server: createClient(Server, transport),
   users: new Users(backend),
   devices: new Devices(backend),
   sessions: new Sessions(backend),
@@ -24,7 +28,7 @@ declare global {
 
 const devtools = window.__GRPCWEB_DEVTOOLS__;
 if (devtools) {
-  devtools(Object.values(grpc));
+  devtools([grpc.users, grpc.devices, grpc.sessions, grpc.tokens]);
 }
 
 // utils

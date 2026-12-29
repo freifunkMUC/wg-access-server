@@ -4,10 +4,10 @@ import { InfoRes } from '../sdk/server_pb';
 
 vi.mock('../Api', () => ({ grpc: {} }));
 
-function serverInfo(overrides: Partial<InfoRes.AsObject> = {}): InfoRes.AsObject {
+function serverInfo(overrides: Partial<InfoRes> = {}): InfoRes {
   return {
     publicKey: 'serverkey=',
-    host: { value: 'vpn.example.com' },
+    host: 'vpn.example.com',
     port: 51820,
     allowedIps: '0.0.0.0/0, ::/0',
     dnsEnabled: false,
@@ -17,10 +17,10 @@ function serverInfo(overrides: Partial<InfoRes.AsObject> = {}): InfoRes.AsObject
     clientConfigMtu: 0,
     clientConfigPersistentKeepalive: 0,
     ...overrides,
-  } as InfoRes.AsObject;
+  } as InfoRes;
 }
 
-function config(overrides: Partial<InfoRes.AsObject> = {}, opts: Partial<Parameters<typeof clientConfig>[0]> = {}) {
+function config(overrides: Partial<InfoRes> = {}, opts: Partial<Parameters<typeof clientConfig>[0]> = {}) {
   return clientConfig({
     info: serverInfo(overrides),
     privateKey: 'devicekey=',

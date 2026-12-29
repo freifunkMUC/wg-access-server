@@ -31,7 +31,7 @@ const token = {
 };
 
 function asAdmin(isAdmin: boolean) {
-  AppState.setInfo({ isAdmin, apiTokensEnabled: true } as InfoRes.AsObject);
+  AppState.setInfo({ isAdmin, apiTokensEnabled: true } as InfoRes);
 }
 
 beforeEach(() => {
@@ -127,7 +127,7 @@ describe('ApiTokens', () => {
   });
 
   it('offers only lifetimes within the cap of the server', async () => {
-    AppState.setInfo({ isAdmin: false, apiTokensEnabled: true, apiTokenMaxLifetime: { seconds: 7 * 24 * 3600, nanos: 0 } } as InfoRes.AsObject);
+    AppState.setInfo({ isAdmin: false, apiTokensEnabled: true, apiTokenMaxLifetime: { seconds: BigInt(7 * 24 * 3600), nanos: 0 } } as InfoRes);
     vi.mocked(grpc.tokens.createToken).mockResolvedValue({ secret: 'wgas_secret', token: undefined });
     render(<ApiTokens />);
     await screen.findByText('backup script');

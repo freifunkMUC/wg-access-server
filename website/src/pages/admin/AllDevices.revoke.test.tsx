@@ -100,7 +100,7 @@ describe('revoking somebody"s access', () => {
   beforeEach(() => {
     AppState.clearLoadingError();
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    AppState.setInfo({ isAdmin: true, subject: 'admin' } as InfoRes.AsObject);
+    AppState.setInfo({ isAdmin: true, subject: 'admin' } as InfoRes);
     listUsers.mockResolvedValue({ items: [alice] });
     listAllDevices.mockResolvedValue({ items: [device] });
     revokeAccess.mockResolvedValue({ devicesBlocked: 2, tokensDeleted: 1, sessionsEnded: 3 });

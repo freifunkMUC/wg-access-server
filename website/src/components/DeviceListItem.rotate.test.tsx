@@ -62,11 +62,11 @@ describe('giving a device a new key', () => {
       publicKey: 'serverkey',
       allowedIps: '0.0.0.0/0',
       port: 51820,
-      host: { value: 'vpn.example.com' },
+      host: 'vpn.example.com',
       dnsEnabled: false,
       clientConfigMtu: 0,
       clientConfigPersistentKeepalive: 0,
-    } as InfoRes.AsObject);
+    } as InfoRes);
     rotate.mockResolvedValue({ ...testDevice(), publicKey: 'the-new-one' });
   });
 

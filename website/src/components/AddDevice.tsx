@@ -280,7 +280,7 @@ export const AddDevice = observer(function AddDevice({ onAdd, onRefresh }: Props
 // clientConfig is the WireGuard configuration file a new device is handed,
 // either as a download or as the QR code a phone scans.
 export function clientConfig(opts: {
-  info: InfoRes.AsObject;
+  info: InfoRes;
   privateKey: string;
   address: string;
   presharedKey: string;
@@ -314,7 +314,7 @@ export function clientConfig(opts: {
     '[Peer]',
     `PublicKey = ${info.publicKey}`,
     `AllowedIPs = ${info.allowedIps}`,
-    `Endpoint = ${info.host?.value || window.location.hostname}:${info.port || '51820'}`,
+    `Endpoint = ${info.host || window.location.hostname}:${info.port || '51820'}`,
     opts.presharedKey ? `PresharedKey = ${opts.presharedKey}` : '',
     opts.persistentKeepalive > 0 ? `PersistentKeepalive = ${opts.persistentKeepalive}` : '',
   ]
