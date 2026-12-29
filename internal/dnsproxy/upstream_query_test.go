@@ -84,8 +84,8 @@ func serve(t *testing.T, proxy *DNSProxy, query *dns.Msg) *dns.Msg {
 
 // The answer to a query is cached for every client, so the query the upstream
 // sees must not carry anything one client chose beyond the question: not its
-// id, not a client subnet or a cookie - in whichever OPT record -, not
-// records in the other sections, and not "no recursion".
+// id, not a client subnet or a cookie, not records in the other sections,
+// and not "no recursion".
 func TestUpstreamQueryTakesOnlyTheQuestionFromTheClient(t *testing.T) {
 	upstream := newRecordingUpstream(t, addressAnswer)
 	proxy := newTestProxy(t, upstream.addr)
@@ -101,13 +101,9 @@ func TestUpstreamQueryTakesOnlyTheQuestionFromTheClient(t *testing.T) {
 	subnet := func() dns.EDNS0 {
 		return &dns.EDNS0_SUBNET{Code: dns.EDNS0SUBNET, Family: 1, SourceNetmask: 24, Address: net.IPv4(203, 0, 113, 0)}
 	}
-	// two OPT records, as the listener lets them through: each with a subnet
-	for i := 0; i < 2; i++ {
-		opt := &dns.OPT{Hdr: dns.RR_Header{Name: ".", Rrtype: dns.TypeOPT}}
-		opt.SetUDPSize(4096)
-		opt.Option = append(opt.Option, subnet(), &dns.EDNS0_COOKIE{Code: dns.EDNS0COOKIE, Cookie: "cccccccccccccccc"})
-		query.Extra = append(query.Extra, opt)
-	}
+	query.SetEdns0(4096, false)
+	query.IsEdns0().Option = append(query.IsEdns0().Option, subnet(), subnet(),
+		&dns.EDNS0_COOKIE{Code: dns.EDNS0COOKIE, Cookie: "cccccccccccccccc"})
 
 	reply := serve(t, proxy, query)
 	if reply.Id != 4242 || reply.RecursionDesired || len(reply.Answer) != 1 {
@@ -243,5 +239,74 @@ func TestLookupRefusesAnAnswerToAnotherQuestion(t *testing.T) {
 	proxy = newTestProxy(t, mixed.addr)
 	if _, err := proxy.Lookup(upstreamQuery(query)); err != nil {
 		t.Errorf("an answer that differs in case only was refused: %v", err)
+	}
+}
+
+// What is not a name to resolve does not go to the upstream: a query in
+// another class - CHAOS asks a resolver for its version and, with some, for
+// its own upstreams -, a zone transfer, a query with two OPT records or an
+// EDNS version the proxy does not speak. Each gets the response code that
+// says so.
+func TestQueriesTheProxyDoesNotSendOn(t *testing.T) {
+	upstream := newRecordingUpstream(t, addressAnswer)
+	proxy := newTestProxy(t, upstream.addr)
+
+	chaos := new(dns.Msg)
+	chaos.SetQuestion("version.bind.", dns.TypeTXT)
+	chaos.Question[0].Qclass = dns.ClassCHAOS
+
+	transfer := new(dns.Msg)
+	transfer.SetQuestion("example.test.", dns.TypeAXFR)
+
+	twoOPT := new(dns.Msg)
+	twoOPT.SetQuestion("www.example.test.", dns.TypeA)
+	twoOPT.SetEdns0(1232, false)
+	twoOPT.Extra = append(twoOPT.Extra, &dns.OPT{Hdr: dns.RR_Header{Name: ".", Rrtype: dns.TypeOPT}})
+
+	version := new(dns.Msg)
+	version.SetQuestion("www.example.test.", dns.TypeA)
+	version.SetEdns0(1232, false)
+	version.IsEdns0().SetVersion(1)
+
+	for _, tt := range []struct {
+		name  string
+		query *dns.Msg
+		rcode int
+	}{
+		{"CHAOS class", chaos, dns.RcodeRefused},
+		{"zone transfer", transfer, dns.RcodeRefused},
+		{"two OPT records", twoOPT, dns.RcodeFormatError},
+		{"EDNS version 1", version, dns.RcodeBadVers},
+	} {
+		reply := serve(t, proxy, tt.query)
+		if reply.Rcode != tt.rcode {
+			t.Errorf("%s: answered with %s, want %s", tt.name, dns.RcodeToString[reply.Rcode], dns.RcodeToString[tt.rcode])
+		}
+		if reply.Id != tt.query.Id || !reply.Response {
+			t.Errorf("%s: the reply does not match the query", tt.name)
+		}
+		// BADVERS is an extended code: it only fits with an OPT record
+		if _, err := reply.Pack(); err != nil {
+			t.Errorf("%s: the reply cannot be sent: %v", tt.name, err)
+		}
+	}
+	if seen := upstream.seen(); len(seen) != 0 {
+		t.Errorf("%d of these queries reached the upstream", len(seen))
+	}
+}
+
+// A query is no answer, even with the right id and question.
+func TestLookupRefusesAnAnswerThatIsNoResponse(t *testing.T) {
+	upstream := newRecordingUpstream(t, func(query *dns.Msg) *dns.Msg {
+		response := addressAnswer(query)
+		response.Response = false
+		return response
+	})
+	proxy := newTestProxy(t, upstream.addr)
+
+	query := new(dns.Msg)
+	query.SetQuestion("www.example.test.", dns.TypeA)
+	if _, err := proxy.Lookup(upstreamQuery(query)); err == nil {
+		t.Fatal("a message that is no response was accepted as the answer")
 	}
 }

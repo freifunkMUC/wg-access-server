@@ -185,6 +185,15 @@ func (d *DNSProxy) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 
 	switch r.Opcode {
 	case dns.OpcodeQuery:
+		if rcode := checkQuery(r); rcode != dns.RcodeSuccess {
+			m := new(dns.Msg)
+			m.SetRcode(r, rcode)
+			setReplyEDNS(m, r)
+			if err := w.WriteMsg(m); err != nil {
+				logrus.Debugf("failed write response for client with error: %s", err.Error())
+			}
+			return
+		}
 		m, err := d.lookup(upstreamQuery(r), sourceOf(w.RemoteAddr()))
 		if errors.Is(err, errBusy) {
 			// SERVFAIL, not REFUSED: nothing is wrong with the query or
@@ -335,11 +344,11 @@ func (d *DNSProxy) exchange(m *dns.Msg, upstream string) (*dns.Msg, error) {
 // errWrongAnswer is a response that is not about what was asked.
 var errWrongAnswer = errors.New("the response answers another question")
 
-// answers reports whether the response is one to the query: the same name,
-// type and class. The client library compares the id only, which leaves an
+// answers reports whether the response is one to the query: a response, with
+// the same name, type and class. The client library compares the id only, which leaves an
 // answer about another name to be cached under the one that was asked.
 func answers(response, query *dns.Msg) bool {
-	if len(response.Question) != 1 || len(query.Question) != 1 {
+	if !response.Response || len(response.Question) != 1 || len(query.Question) != 1 {
 		return false
 	}
 	got, asked := response.Question[0], query.Question[0]
@@ -437,6 +446,37 @@ func minTTL(m *dns.Msg) time.Duration {
 		return 0
 	}
 	return time.Duration(min) * time.Second
+}
+
+// checkQuery says with which response code a query is turned away before it
+// is looked up, RcodeSuccess for none. The proxy resolves names for its
+// clients; it does not hand on what is addressed to the resolver itself.
+func checkQuery(r *dns.Msg) int {
+	var opt *dns.OPT
+	for _, rr := range r.Extra {
+		if found, ok := rr.(*dns.OPT); ok {
+			// RFC 6891, section 6.1.1: more than one OPT record
+			if opt != nil {
+				return dns.RcodeFormatError
+			}
+			opt = found
+		}
+	}
+	if opt != nil && opt.Version() != 0 {
+		return dns.RcodeBadVers
+	}
+
+	question := r.Question[0]
+	// Other classes are not names to resolve: CHAOS asks a resolver about
+	// itself - its version, its host name, with some its own upstreams.
+	if question.Qclass != dns.ClassINET {
+		return dns.RcodeRefused
+	}
+	// zone transfers are between a zone's servers
+	if question.Qtype == dns.TypeAXFR || question.Qtype == dns.TypeIXFR {
+		return dns.RcodeRefused
+	}
+	return dns.RcodeSuccess
 }
 
 // upstreamQuery builds the query that goes to the upstream for a client's
