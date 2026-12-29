@@ -261,6 +261,9 @@ func (cmd *servecmd) ReadConfig() *config.AppConfig {
 	if len(cmd.AppConfig.ClientConfig.DNSServers) == 1 {
 		cmd.AppConfig.ClientConfig.DNSServers = splitByCommaAndTrim(cmd.AppConfig.ClientConfig.DNSServers[0])
 	}
+	if len(cmd.AppConfig.TrustedProxies) == 1 {
+		cmd.AppConfig.TrustedProxies = splitByCommaAndTrim(cmd.AppConfig.TrustedProxies[0])
+	}
 
 	return &cmd.AppConfig
 }
