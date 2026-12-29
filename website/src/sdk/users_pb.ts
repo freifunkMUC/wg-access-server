@@ -2117,6 +2117,7 @@ export class RenamePasskeyReq extends jspb.Message {
 export declare namespace DeletePasskeyReq {
 	export type AsObject = {
 		id: string,
+		password: string,
 	}
 }
 
@@ -2139,6 +2140,13 @@ export class DeletePasskeyReq extends jspb.Message {
 		(jspb.Message as any).setProto3StringField(this, 1, value);
 	}
 
+	getPassword(): string {return jspb.Message.getFieldWithDefault(this, 2, "");
+	}
+
+	setPassword(value: string): void {
+		(jspb.Message as any).setProto3StringField(this, 2, value);
+	}
+
 	serializeBinary(): Uint8Array {
 		const writer = new jspb.BinaryWriter();
 		DeletePasskeyReq.serializeBinaryToWriter(this, writer);
@@ -2149,6 +2157,7 @@ export class DeletePasskeyReq extends jspb.Message {
 		let f: any;
 		return {
 			id: this.getId(),
+			password: this.getPassword(),
 		};
 	}
 
@@ -2156,6 +2165,10 @@ export class DeletePasskeyReq extends jspb.Message {
 		const field1 = message.getId();
 		if (field1.length > 0) {
 			writer.writeString(1, field1);
+		}
+		const field2 = message.getPassword();
+		if (field2.length > 0) {
+			writer.writeString(2, field2);
 		}
 	}
 
@@ -2175,6 +2188,10 @@ export class DeletePasskeyReq extends jspb.Message {
 			case 1:
 				const field1 = reader.readString()
 				message.setId(field1);
+				break;
+			case 2:
+				const field2 = reader.readString()
+				message.setPassword(field2);
 				break;
 			default:
 				reader.skipField();
@@ -2585,6 +2602,7 @@ function DeletePasskeyReqFromObject(obj: DeletePasskeyReq.AsObject | undefined):
 	}
 	const message = new DeletePasskeyReq();
 	message.setId(obj.id);
+	message.setPassword(obj.password);
 	return message;
 }
 

@@ -613,6 +613,18 @@ func (d *UserService) DeletePasskey(ctx context.Context, request *connect.Reques
 		return nil, err
 	}
 
+	// The password, as for adding one and for turning the codes off: a
+	// session alone - a browser left signed in, a cookie that got out - must
+	// not be enough to take a second factor away. A request without one is
+	// from a page loaded before this was asked, and is not a wrong guess.
+	if request.Msg.GetPassword() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument,
+			errors.New("your password is needed to remove a passkey: reload the page and try again"))
+	}
+	if err := d.verifyPassword(ctx, user.Subject, request.Msg.GetPassword()); err != nil {
+		return nil, err
+	}
+
 	if err := d.Passkeys.Delete(user.Subject, request.Msg.GetId()); err != nil {
 		if errors.Is(err, users.ErrNoPasskey) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("no such passkey"))

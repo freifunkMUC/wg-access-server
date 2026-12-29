@@ -32,12 +32,12 @@ vi.mock('../Api', () => ({
   toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
 }));
 
-vi.mock('../components/Present', () => ({ confirm: vi.fn(), prompt: vi.fn(), present: vi.fn() }));
+vi.mock('../components/Present', () => ({ askPassword: vi.fn(), prompt: vi.fn(), present: vi.fn() }));
 vi.mock('../components/Toast', () => ({ toast: vi.fn() }));
 
 import { grpc } from '../Api';
 import { AppState } from '../AppState';
-import { confirm, prompt } from '../components/Present';
+import { askPassword, prompt } from '../components/Present';
 import { toast } from '../components/Toast';
 import { InfoRes } from '../sdk/server_pb';
 import { Passkey } from '../sdk/users_pb';
@@ -48,7 +48,7 @@ const begin = vi.mocked(grpc.users.beginPasskey);
 const finish = vi.mocked(grpc.users.finishPasskey);
 const renamed = vi.mocked(grpc.users.renamePasskey);
 const remove = vi.mocked(grpc.users.deletePasskey);
-const asked = vi.mocked(confirm);
+const asked = vi.mocked(askPassword);
 const askedForName = vi.mocked(prompt);
 const toasted = vi.mocked(toast);
 
@@ -96,7 +96,7 @@ describe('passkeys', () => {
     finish.mockResolvedValue(aPasskey());
     renamed.mockResolvedValue(aPasskey({ name: 'My phone' }));
     remove.mockResolvedValue({});
-    asked.mockResolvedValue(true);
+    asked.mockResolvedValue('the-password');
     askedForName.mockResolvedValue('My phone');
     vi.mocked(grpc.server.info).mockImplementation(async () => AppState.info!);
 
@@ -161,9 +161,22 @@ describe('passkeys', () => {
     await screen.findByText('My phone');
     fireEvent.click(screen.getByRole('button', { name: 'Remove My phone' }));
 
-    await waitFor(() => expect(remove).toHaveBeenCalledWith({ id: 'passkey-2' }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith({ id: 'passkey-2', password: 'the-password' }));
     // two are registered, so removing one is not the last word on signing in
     expect(asked.mock.calls[0][0]).not.toMatch(/last one/);
+  });
+
+  // the dialog asks for the password; closing it without one removes nothing
+  it('removes nothing when the password dialog is called off', async () => {
+    asked.mockResolvedValue(null);
+    list.mockResolvedValue({ items: [aPasskey()] });
+    render(<Passkeys />);
+
+    await screen.findByText('The key on my keyring');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove The key on my keyring' }));
+
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it('renames one, offering the current name to edit', async () => {

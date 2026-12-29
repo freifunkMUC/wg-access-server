@@ -279,7 +279,8 @@ as many as they like: one to carry, one in a drawer.
   enough. Further passkeys leave both alone.
 - **Registering one asks for the password**, as turning the second factor off does: a browser left
   signed in, or a stolen session, would otherwise be enough to add one and lock the owner out.
-- Removing the last one hands the account back to the password alone, and the question says so.
+- **Removing one asks for the password** too, for the same reason. Removing the last one hands the
+  account back to the password alone, and the question says so.
 - **A passkey can be renamed.** The name is the person's own label, and a drawer key that moved to a
   keyring should not have to be registered again to say so. Only the name changes: the credential
   and the sign count stay as they are, so a renamed passkey signs its owner in exactly as before.

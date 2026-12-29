@@ -17,7 +17,7 @@ import EditIcon from '@mui/icons-material/Edit';
 import { observer } from 'mobx-react';
 import { grpc, toDate } from '../Api';
 import { AppState } from '../AppState';
-import { confirm, prompt } from '../components/Present';
+import { askPassword, prompt } from '../components/Present';
 import { toast } from '../components/Toast';
 import { decodeCreationOptions, encodeCredential, passkeysSupported } from '../components/webauthn';
 import { Passkey } from '../sdk/users_pb';
@@ -97,11 +97,14 @@ export const Passkeys = observer(function Passkeys() {
   const remove = async (passkey: Passkey.AsObject) => {
     const last = (passkeys?.length ?? 0) === 1 && !AppState.info?.twoFactorEnabled;
     const warning = last ? ' It is your last one, so you will sign in with your password alone again.' : '';
-    if (!(await confirm(`Remove the passkey "${passkey.name}"?${warning}`))) {
+    // the password, as for adding one: a browser left signed in must not be
+    // enough to take a passkey away
+    const password = await askPassword(`Remove the passkey "${passkey.name}"?${warning}`);
+    if (password === null) {
       return;
     }
     try {
-      await grpc.users.deletePasskey({ id: passkey.id });
+      await grpc.users.deletePasskey({ id: passkey.id, password });
       toast({ text: `"${passkey.name}" removed`, intent: 'success' });
       await load();
       await refreshInfo();

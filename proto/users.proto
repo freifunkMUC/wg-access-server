@@ -158,8 +158,11 @@ message RenamePasskeyReq {
   string name = 2;
 }
 
+// The password is asked for the same reason as when turning the second factor
+// off: a browser left signed in must not be enough to take a passkey away.
 message DeletePasskeyReq {
   string id = 1;
+  string password = 2;
 }
 
 message RevokeAccessReq {
