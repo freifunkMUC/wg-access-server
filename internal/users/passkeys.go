@@ -357,10 +357,8 @@ func passkeyName(name string) string {
 	if name == "" {
 		name = "Passkey"
 	}
-	if len(name) > maxPasskeyName {
-		name = name[:maxPasskeyName]
-	}
-	return name
+	// between characters: half of one made the list of passkeys unreadable
+	return storage.CutText(name, maxPasskeyName)
 }
 
 // RelyingPartyFromHost builds the relying party from a configured host, or
