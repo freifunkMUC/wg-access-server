@@ -156,7 +156,7 @@ func checkCreds(users []string, username string, password string, stored *Provid
 			if u != username {
 				continue
 			}
-			if hash, from := passwordOf(stored, username); hash != "" && from == configured {
+			if hash, from := passwordOf(stored, username); hash != "" && SameEntry(from, configured) {
 				return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 			}
 			return checkhtpasswd(configured, password)

@@ -233,6 +233,11 @@ Somebody signed in that way can now set their own instead, under *Account settin
 - **An admin editing the entry in the config file takes it back**: the stored password was set
   against an entry that is no longer there, so it is ignored and the configured password counts
   again. That is how a password is reset - there is no other way in, by design.
+- **The admin account from `adminPassword` follows the same rule**, with the configured password as
+  its entry: once the admin has set a password of their own, that one signs in and `adminPassword`
+  does not, also after a restart and on every replica. To take it back, set a *different*
+  `adminPassword` - starting again with the same one changes nothing. The server says at start when
+  the admin has a password of their own.
 - Changing it **ends every other session** of that person **and revokes their API tokens**.
   Whoever knew the old password may be holding a session, or have made a token with it.
 - It is stored as **bcrypt**, which salts every hash itself: the salt is part of the stored string,

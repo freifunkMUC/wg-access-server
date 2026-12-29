@@ -131,3 +131,41 @@ func TestHasPassword(t *testing.T) {
 		}
 	}
 }
+
+// An entry the server hashes itself, the admin's, is another string at every
+// start and on every replica. The stored password belongs to the configured
+// password then, not to one of its hashes.
+func TestAStoredPasswordOutlivesANewHashOfTheSameConfiguredPassword(t *testing.T) {
+	earlier := testHash(t, "the-configured-one")
+	now := testHash(t, "the-configured-one")
+	RememberGeneratedEntry(now, "the-configured-one")
+	users := []string{"admin:" + now}
+	runtime := runtimeWith(storedPasswords{"admin": {bcryptOf(t, "what-the-admin-chose"), earlier}})
+
+	// twice: the second answer is a remembered one
+	for range 2 {
+		if !checkCreds(users, "admin", "what-the-admin-chose", runtime) {
+			t.Error("the password the admin set does not work after a restart")
+		}
+		if checkCreds(users, "admin", "the-configured-one", runtime) {
+			t.Error("the configured password works again after a restart")
+		}
+	}
+
+	// another configured password is a changed entry, as it always was
+	changed := testHash(t, "a-new-configured-one")
+	RememberGeneratedEntry(changed, "a-new-configured-one")
+	users = []string{"admin:" + changed}
+	if checkCreds(users, "admin", "what-the-admin-chose", runtime) {
+		t.Error("the stored password outlived a changed admin password")
+	}
+	if !checkCreds(users, "admin", "a-new-configured-one", runtime) {
+		t.Error("the new configured password does not work")
+	}
+
+	// and an entry from the config file is still compared as written
+	written := testHash(t, "the-configured-one")
+	if checkCreds([]string{"admin:" + written}, "admin", "what-the-admin-chose", runtime) {
+		t.Error("a stored password survived an entry that an admin rewrote")
+	}
+}

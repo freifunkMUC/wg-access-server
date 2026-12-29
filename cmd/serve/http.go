@@ -243,6 +243,8 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 	var passkeys *users.Passkeys
 	if conf.Auth.ConfiguredEntries() > 0 {
 		passwords = users.NewPasswords(storageBackend, conf.Auth.ConfiguredEntry, authconfig.PasswordMatches)
+		passwords.UseSameEntry(authconfig.SameEntry)
+		noteOwnAdminPassword(conf, storageBackend)
 		// The issuer is what an authenticator app lists the account under.
 		twoFactor = users.NewTwoFactor(storageBackend, passwords, twoFactorIssuer(conf))
 		passkeys = users.NewPasskeys(storageBackend,

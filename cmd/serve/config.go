@@ -201,6 +201,9 @@ func (cmd *servecmd) ReadConfig() *config.AppConfig {
 		if err != nil {
 			logrus.Fatal(fmt.Errorf("failed to generate a bcrypt hash for the provided admin password: %w", err))
 		}
+		// This hash differs at every start. A password the admin set for
+		// themselves must outlive that, so the entry is known by its password.
+		authconfig.RememberGeneratedEntry(string(pw), cmd.AppConfig.AdminPassword)
 		if cmd.AppConfig.Auth.Simple == nil && cmd.AppConfig.Auth.Basic == nil {
 			// basic and simple auth are unset, enable simple auth for the admin user
 			cmd.AppConfig.Auth.Simple = &authconfig.SimpleAuthConfig{}
