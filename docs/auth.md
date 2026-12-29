@@ -129,7 +129,9 @@ auth:
     baseURL: "https://mygitlab.example.com"
     clientID: "<client-id>"
     clientSecret: "<client-secret>"
-    redirectURL: "https:///wg-access-server.example.com/callback"
+    redirectURL: "https://wg-access-server.example.com/callback"
+    # Without emailDomains every account of this GitLab instance may sign in -
+    # on gitlab.com that is anybody. There is no restriction by group.
     emailDomains:
       - example.com
   github:
