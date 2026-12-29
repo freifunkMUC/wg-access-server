@@ -430,6 +430,9 @@ a warning in the log naming both providers.
 - Which provider somebody belongs to is the one in that row. For somebody who has not signed in
   since the row was introduced, it is the provider their devices were added through.
 - Basic and Simple Auth count as one: both check the users the configuration lists.
+- An identifier is compared exactly. MySQL and MariaDB find `alice` for `Alice`, `álice` and a few
+  more with their default collation; such a sign-in is refused rather than taken for the person
+  already there.
 - **Renaming a provider** - the `name` of an `oidc`, `gitlab` or `github` backend - makes everybody
   who signed in through it somebody of another provider. Keep the name. Deleting a user in the web
   UI frees their identifier, along with their devices and their API tokens.

@@ -137,6 +137,12 @@ func checkLogin(storageBackend storage.Storage) func(*authsession.Identity) erro
 				Detail: fmt.Sprintf("the subject %q signed in through %q but an admin revoked their access", identity.Subject, identity.Provider),
 			}
 		}
+		// MySQL and MariaDB compare text without regard to case, accents or
+		// characters that do not print, so the row found may be somebody
+		// else's. Signing in as them would hand over their devices.
+		if err == nil && user.Subject != identity.Subject {
+			return notTheSameSubject(identity, user.Subject)
+		}
 		switch {
 		// a row an admin made for somebody who never signed in names no
 		// provider; the devices have to say, as for no row at all
@@ -148,6 +154,9 @@ func checkLogin(storageBackend storage.Storage) func(*authsession.Identity) erro
 				return fmt.Errorf("failed to read the devices of %q to check the sign-in: %w", identity.Subject, err)
 			}
 			for _, device := range devices {
+				if device.Owner != identity.Subject {
+					return notTheSameSubject(identity, device.Owner)
+				}
 				known = append(known, device.OwnerProvider)
 			}
 		default:
@@ -166,6 +175,15 @@ func checkLogin(storageBackend storage.Storage) func(*authsession.Identity) erro
 			}
 		}
 		return nil
+	}
+}
+
+// notTheSameSubject refuses a sign-in whose subject the database takes for
+// one it already knows, although the two are not the same string.
+func notTheSameSubject(identity *authsession.Identity, stored string) error {
+	return &authruntime.RefusedError{
+		Reason: "This account cannot be told apart from another one here. Ask an admin.",
+		Detail: fmt.Sprintf("the subject %q signed in through %q is not the same as the stored %q, but the database compares them as equal", identity.Subject, identity.Provider, stored),
 	}
 }
 
