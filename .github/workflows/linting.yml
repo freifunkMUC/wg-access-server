@@ -34,15 +34,19 @@ jobs: # Docs: <https://git.io/JvxXE>
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
+      - name: Go version of the image
+        id: go
+        run: .github/go-version.sh >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26"
+          go-version: ${{ steps.go.outputs.version }}
           cache: false
 
       - name: Run linter
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.13 # without patch version
+          version: v2.16 # without patch version
           only-new-issues: false # show only new issues if it's a pull request
           args: --timeout 4m # the default of 1m didn't suffice occasionally
 
