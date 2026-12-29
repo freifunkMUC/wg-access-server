@@ -112,7 +112,15 @@ func (t *TrustedProxies) clientAddr(r *http.Request) string {
 		return candidate.Unmap().String()
 	}
 
-	// No usable chain. Some proxies send only this, and it comes from a
+	// A chain that names nobody but our own proxies means the client is one
+	// of them, or inside their networks. X-Real-Ip says nothing then: a proxy
+	// that writes the chain usually passes that header on as the client sent
+	// it, and the client could pick the address it is reported under.
+	if len(chain) > 0 {
+		return ""
+	}
+
+	// No chain at all. Some proxies send only this, and it comes from a
 	// proxy we trust.
 	if real, ok := addrOf(r.Header.Get("X-Real-Ip")); ok && !t.contains(real) {
 		return real.Unmap().String()

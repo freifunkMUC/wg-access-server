@@ -94,8 +94,9 @@ see of their own all name one address for everybody - which makes them useless f
 exist to answer. With it, `X-Forwarded-For` is believed, but only on requests that really arrive from
 one of the networks named: a client that can reach the server directly cannot choose the address it
 is logged under. Use the network the proxy speaks to this container on - `docker network inspect`
-prints it - rather than a wider one than needed. The login throttle is keyed by username either way,
-so no header can skip it.
+prints it - rather than a wider one than needed. `X-Real-IP` is read only when the proxy sends no
+`X-Forwarded-For` at all; a proxy has to set at least one of the two itself rather than pass on what
+the client sent. The login throttle counts failures by username either way, so no header can skip it.
 
 ## Behind Traefik, with a self-signed certificate
 

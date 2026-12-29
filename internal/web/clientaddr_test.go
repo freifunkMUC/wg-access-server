@@ -159,6 +159,18 @@ func TestTheChainIsPreferredOverXRealIP(t *testing.T) {
 	}
 }
 
+// A proxy that writes the chain passes X-Real-Ip on as it came. With a client
+// inside the trusted networks the chain names nobody, and the header the
+// client wrote was believed instead.
+func TestXRealIPIsNotReadBesideAChain(t *testing.T) {
+	r := requestFrom("172.18.0.4:60904", "172.18.0.9")
+	r.Header.Set("X-Real-Ip", "198.51.100.1")
+
+	if got := trust(t, "172.18.0.0/16").clientAddr(r); got != "" {
+		t.Errorf("clientAddr = %q, want the request left alone: the client chose that address", got)
+	}
+}
+
 // The middleware is what the rest of the server sees, so what it rewrites is
 // what the audit trail and the logs report.
 func TestMiddlewareRewritesTheRequest(t *testing.T) {
