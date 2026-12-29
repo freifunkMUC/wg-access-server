@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from '@bufbuild/protobuf';
 
 // AppState reads window.matchMedia at module load time; jsdom does not
 // implement it, so stub it before any imports are evaluated.
@@ -26,19 +27,20 @@ vi.mock('../../Api', () => ({
     users: { listUsers: vi.fn(), deleteUser: vi.fn() },
     devices: { listAllDevices: vi.fn(), listDevices: vi.fn(), addDevice: vi.fn(), deleteDevice: vi.fn() },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 import { grpc } from '../../Api';
 import { AppState } from '../../AppState';
 import { AllDevices } from './AllDevices';
 import { Device } from '../../sdk/devices_pb';
+import { UserSchema } from '../../sdk/users_pb';
 
-const listUsers = vi.mocked(grpc.users.listUsers);
-const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
+const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
+const listAllDevices = vi.mocked(grpc.devices.listAllDevices, { partial: true });
 
-function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
+function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
     name: 'test-device',
     owner: 'alice',
@@ -50,13 +52,13 @@ function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
     address: '10.44.0.2/32',
     endpoint: '203.0.113.1:51820',
     connected: true,
-    receiveBytes: 1024,
-    transmitBytes: 2048,
+    receiveBytes: 1024n,
+    transmitBytes: 2048n,
     createdAt: undefined,
     updatedAt: undefined,
     lastHandshakeTime: undefined,
     ...overrides,
-  } as Device.AsObject;
+  } as Device;
 }
 
 describe('AllDevices initial load', () => {
@@ -89,7 +91,7 @@ describe('AllDevices initial load', () => {
 
   it('renders the device and user tables when the fetch succeeds', async () => {
     listUsers.mockResolvedValue({
-      items: [{ name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: false }],
+      items: [create(UserSchema, { name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: false })],
     });
     listAllDevices.mockResolvedValue({
       items: [makeDevice({ name: 'work-laptop', connected: true }), makeDevice({ name: 'phone', connected: false })],

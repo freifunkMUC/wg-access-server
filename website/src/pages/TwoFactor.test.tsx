@@ -41,23 +41,23 @@ import { AppState } from '../AppState';
 import { InfoRes } from '../sdk/server_pb';
 import { TwoFactor } from './TwoFactor';
 
-const start = vi.mocked(grpc.users.startTwoFactor);
-const confirm = vi.mocked(grpc.users.confirmTwoFactor);
-const disable = vi.mocked(grpc.users.disableTwoFactor);
-const newCodes = vi.mocked(grpc.users.newRecoveryCodes);
+const start = vi.mocked(grpc.users.startTwoFactor, { partial: true });
+const confirm = vi.mocked(grpc.users.confirmTwoFactor, { partial: true });
+const disable = vi.mocked(grpc.users.disableTwoFactor, { partial: true });
+const newCodes = vi.mocked(grpc.users.newRecoveryCodes, { partial: true });
 const info = vi.mocked(grpc.server.info);
 
 const secret = 'JBSWY3DPEHPK3PXP';
 const uri = `otpauth://totp/vpn.example.com:alice?secret=${secret}&issuer=vpn.example.com`;
 
-function setInfo(overrides: Partial<InfoRes.AsObject> = {}) {
+function setInfo(overrides: Partial<InfoRes> = {}) {
   AppState.setInfo({
     passwordChangeEnabled: true,
     twoFactorEnabled: false,
     authenticatorAppEnabled: false,
     recoveryCodesLeft: 0,
     ...overrides,
-  } as InfoRes.AsObject);
+  } as InfoRes);
 }
 
 describe('two-factor authentication', () => {

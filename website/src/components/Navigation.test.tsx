@@ -5,8 +5,8 @@ import Navigation, { initialsOf, pictureSrc } from './Navigation';
 import { AppState } from '../AppState';
 import { InfoRes } from '../sdk/server_pb';
 
-function renderNavigation(info: Partial<InfoRes.AsObject> = {}) {
-  AppState.setInfo({ isAdmin: false, ...info } as InfoRes.AsObject);
+function renderNavigation(info: Partial<InfoRes> = {}) {
+  AppState.setInfo({ isAdmin: false, ...info } as InfoRes);
   return render(
     <MemoryRouter>
       <Navigation />

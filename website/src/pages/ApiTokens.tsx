@@ -72,11 +72,11 @@ export function expiryFor(days: number, now: Date = new Date()): Date | undefine
   return new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
 }
 
-function formatDate(timestamp: Token.AsObject['createdAt']): string {
+function formatDate(timestamp: Token['createdAt']): string {
   return timestamp ? toDate(timestamp).toLocaleDateString() : '';
 }
 
-function expires(token: Token.AsObject): string {
+function expires(token: Token): string {
   if (!token.expiresAt) {
     return 'Never';
   }
@@ -85,8 +85,8 @@ function expires(token: Token.AsObject): string {
 }
 
 export const ApiTokens = observer(function ApiTokens() {
-  const [mine, setMine] = useState<Token.AsObject[]>();
-  const [all, setAll] = useState<Token.AsObject[]>();
+  const [mine, setMine] = useState<Token[]>();
+  const [all, setAll] = useState<Token[]>();
   const [error, setError] = useState<string>();
   const [creating, setCreating] = useState(false);
   const [secret, setSecret] = useState<string>();
@@ -107,7 +107,7 @@ export const ApiTokens = observer(function ApiTokens() {
     void load();
   }, [load]);
 
-  const revoke = async (token: Token.AsObject, showOwner?: boolean) => {
+  const revoke = async (token: Token, showOwner?: boolean) => {
     const whose = showOwner ? ` of ${token.ownerName || token.owner}` : '';
     if (!(await confirm(`Revoke the token "${token.name}"${whose}? Scripts using it stop working immediately.`))) {
       return;
@@ -171,8 +171,8 @@ export const ApiTokens = observer(function ApiTokens() {
 });
 
 interface TokenTableProps {
-  tokens?: Token.AsObject[];
-  onRevoke: (token: Token.AsObject, showOwner?: boolean) => void;
+  tokens?: Token[];
+  onRevoke: (token: Token, showOwner?: boolean) => void;
   showOwner?: boolean;
   emptyText: string;
 }

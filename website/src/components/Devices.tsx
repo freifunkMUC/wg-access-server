@@ -15,7 +15,7 @@ export const Devices = observer(function Devices() {
   // its refreshing included, so that one failed refresh was the end of it -
   // and of an open dialog with a configuration that was just created.
   const [failure, setFailure] = React.useState<string>();
-  const loaded = React.useRef<Device.AsObject[] | null>(null);
+  const loaded = React.useRef<Device[] | null>(null);
 
   const devices = usePolling(30, async () => {
     try {
@@ -70,7 +70,7 @@ export const Devices = observer(function Devices() {
   }
 
   return cards(
-    sortByName(devices.current).map((device: Device.AsObject) => (
+    sortByName(devices.current).map((device: Device) => (
       <Box key={device.name}>
         <DeviceListItem device={device} onChange={() => devices.refresh()} />
       </Box>
@@ -80,6 +80,6 @@ export const Devices = observer(function Devices() {
 
 // The storage hands devices out in whatever order it keeps them - SQL puts
 // "Tablet" before "iPhone". People expect them alphabetically.
-export function sortByName(devices: Device.AsObject[]): Device.AsObject[] {
+export function sortByName(devices: Device[]): Device[] {
   return [...devices].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
 }

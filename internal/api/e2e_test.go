@@ -70,8 +70,8 @@ func startServer(t *testing.T, port string, flags ...string) (string, *http.Clie
 	return base, client
 }
 
-// TestConnectAgainstARunningServer calls the API with the gRPC-Web protocol
-// the browser client uses.
+// TestConnectAgainstARunningServer calls the API with the gRPC-Web protocol,
+// the one of the browser client up to v1.7.
 func TestConnectAgainstARunningServer(t *testing.T) {
 	base, client := startServer(t, "18099")
 

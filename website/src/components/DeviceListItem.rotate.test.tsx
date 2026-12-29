@@ -30,10 +30,10 @@ vi.mock('./GetConnected', () => ({
   GetConnected: ({ configFile }: { configFile: string }) => <pre data-testid="config">{configFile}</pre>,
 }));
 
-const rotate = vi.mocked(grpc.devices.rotateDeviceKey);
+const rotate = vi.mocked(grpc.devices.rotateDeviceKey, { partial: true });
 const toasted = vi.mocked(toast);
 
-function testDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
+function testDevice(overrides: Partial<Device> = {}): Device {
   return {
     name: 'laptop',
     owner: 'alice',
@@ -41,14 +41,14 @@ function testDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
     presharedKey: '',
     address: '10.44.0.2/32',
     connected: false,
-    receiveBytes: 0,
-    transmitBytes: 0,
+    receiveBytes: 0n,
+    transmitBytes: 0n,
     endpoint: '',
     ownerName: 'Alice',
     ownerEmail: '',
     ownerProvider: 'simple',
     ...overrides,
-  } as Device.AsObject;
+  } as Device;
 }
 
 async function confirmDialog() {
@@ -62,11 +62,11 @@ describe('giving a device a new key', () => {
       publicKey: 'serverkey',
       allowedIps: '0.0.0.0/0',
       port: 51820,
-      host: { value: 'vpn.example.com' },
+      host: 'vpn.example.com',
       dnsEnabled: false,
       clientConfigMtu: 0,
       clientConfigPersistentKeepalive: 0,
-    } as InfoRes.AsObject);
+    } as InfoRes);
     rotate.mockResolvedValue({ ...testDevice(), publicKey: 'the-new-one' });
   });
 

@@ -1,5 +1,6 @@
 [files]
-extend-exclude = ["go.sum", "package-lock.json", "go.mod"]
+# the generated API client carries its descriptors as base64
+extend-exclude = ["go.sum", "package-lock.json", "go.mod", "website/src/sdk"]
 
 [default.extend-words]
 # the name of a JWT header field, not a shortened "typo"

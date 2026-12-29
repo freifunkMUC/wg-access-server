@@ -1,0 +1,8 @@
+# Generates src/sdk from ../proto, run by "npm run codegen"
+version: v2
+inputs:
+  - directory: ../proto
+plugins:
+  - local: protoc-gen-es
+    out: src/sdk
+    opt: target=ts

@@ -19,7 +19,7 @@ export function forMode(color: string, dark: boolean) {
 // One theme for the app and for the dialogs rendered outside of it.
 // Buttons and tabs keep the case their label is written in: the UI uses
 // sentence case throughout ("Add a device", "Sign in"), like the sign-in page.
-export function appTheme(dark: boolean, branding?: Branding.AsObject) {
+export function appTheme(dark: boolean, branding?: Omit<Branding, '$typeName'>) {
   return createTheme({
     palette: {
       mode: dark ? 'dark' : 'light',

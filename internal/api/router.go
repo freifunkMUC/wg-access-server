@@ -45,8 +45,9 @@ type Services struct {
 	Wg       wgembed.WireGuardInterface
 }
 
-// Router serves the API through connectrpc. Besides its own protocol,
-// Connect speaks gRPC-Web - which is what the web UI's client uses.
+// Router serves the API through connectrpc. Besides its own protocol, which
+// the web UI uses, Connect speaks gRPC-Web - for a web UI loaded before an
+// upgrade, and for other clients.
 func Router(deps *Services) http.Handler {
 	stillAllowed := deps.stillAllowed()
 	interceptors := []connect.Interceptor{connect.UnaryInterceptorFunc(logInterceptor)}

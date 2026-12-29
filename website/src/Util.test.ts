@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { accessRank, deviceAccess, errorMessage, formatBytes, lastSeen } from './Util';
+import { create } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
+import { accessRank, deviceAccess, errorMessage, formatBytes, lastSeen, toJson } from './Util';
 import { dateToTimestamp } from './Api';
+import { InfoResSchema } from './sdk/server_pb';
 
 describe('errorMessage', () => {
-  // gRPC-web errors are plain objects with a message, not Error instances
+  it('leaves the code out of the message of an API error', () => {
+    expect(errorMessage(new ConnectError('Device name already taken.', Code.AlreadyExists))).toBe(
+      'Device name already taken.',
+    );
+  });
+
   it('reads the message of an error-like object', () => {
     expect(errorMessage({ code: 2, message: 'Device name already taken.' })).toBe('Device name already taken.');
   });
@@ -93,5 +101,18 @@ describe('formatBytes', () => {
     [2 ** 63, '9EB'],
   ])('writes %d as %s', (bytes, expected) => {
     expect(formatBytes(bytes)).toBe(expected);
+  });
+});
+
+describe('toJson', () => {
+  it('writes a message without its type and int64 values as numbers', () => {
+    const info = create(InfoResSchema, { host: '', inactiveDeviceGracePeriod: { seconds: 31536000n }, buildInfo: {} });
+    const json = JSON.parse(toJson(info));
+    expect(json.host).toBe('');
+    expect(json.inactiveDeviceGracePeriod).toEqual({ seconds: 31536000, nanos: 0 });
+    expect(json.buildInfo).toEqual({ version: '', commit: '' });
+    expect(json).not.toHaveProperty('$typeName');
+    // unset is not the same as empty
+    expect(json).not.toHaveProperty('apiTokenMaxLifetime');
   });
 });

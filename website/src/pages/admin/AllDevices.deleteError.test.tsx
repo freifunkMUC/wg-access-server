@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from '@bufbuild/protobuf';
 
 // AppState reads window.matchMedia at module load time; jsdom does not
 // implement it, so stub it before any imports are evaluated.
@@ -26,8 +27,8 @@ vi.mock('../../Api', () => ({
     users: { listUsers: vi.fn(), deleteUser: vi.fn() },
     devices: { listAllDevices: vi.fn(), listDevices: vi.fn(), addDevice: vi.fn(), deleteDevice: vi.fn() },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 vi.mock('../../components/Present', () => ({
@@ -42,16 +43,17 @@ import { AppState } from '../../AppState';
 import { confirm } from '../../components/Present';
 import { toast } from '../../components/Toast';
 import { Device } from '../../sdk/devices_pb';
+import { UserSchema } from '../../sdk/users_pb';
 import { AllDevices } from './AllDevices';
 
-const listUsers = vi.mocked(grpc.users.listUsers);
-const deleteUser = vi.mocked(grpc.users.deleteUser);
-const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
-const deleteDevice = vi.mocked(grpc.devices.deleteDevice);
+const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
+const deleteUser = vi.mocked(grpc.users.deleteUser, { partial: true });
+const listAllDevices = vi.mocked(grpc.devices.listAllDevices, { partial: true });
+const deleteDevice = vi.mocked(grpc.devices.deleteDevice, { partial: true });
 const confirmMock = vi.mocked(confirm);
 const toastMock = vi.mocked(toast);
 
-function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
+function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
     name: 'test-device',
     owner: 'alice',
@@ -63,10 +65,10 @@ function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
     address: '10.44.0.2/32',
     endpoint: '203.0.113.1:51820',
     connected: false,
-    receiveBytes: 1024,
-    transmitBytes: 2048,
+    receiveBytes: 1024n,
+    transmitBytes: 2048n,
     ...overrides,
-  } as Device.AsObject;
+  } as Device;
 }
 
 const deviceA = makeDevice({ name: 'device-a' });
@@ -94,7 +96,7 @@ describe('AllDevices deletion', () => {
 
   it('removes the device row after a successful delete', async () => {
     listUsers.mockResolvedValue({
-      items: [{ name: 'alice', displayName: 'Alice', policies: [], twoFactor: false, accessRevoked: false }],
+      items: [create(UserSchema, { name: 'alice', displayName: 'Alice', policies: [], twoFactor: false, accessRevoked: false })],
     });
     listAllDevices.mockResolvedValueOnce({ items: [deviceA, deviceB] }).mockResolvedValue({ items: [deviceB] });
     deleteDevice.mockResolvedValue({});
@@ -103,7 +105,7 @@ describe('AllDevices deletion', () => {
     await clickDeleteInRowWith('device-a');
 
     await waitFor(() => {
-      expect(deleteDevice).toHaveBeenCalledWith({ name: 'device-a', owner: { value: 'alice' } });
+      expect(deleteDevice).toHaveBeenCalledWith({ name: 'device-a', owner: 'alice' });
     });
     await waitFor(() => {
       expect(screen.queryByText('device-a')).toBeNull();
@@ -114,7 +116,7 @@ describe('AllDevices deletion', () => {
 
   it('tells the admin and keeps the device row when the delete fails', async () => {
     listUsers.mockResolvedValue({
-      items: [{ name: 'alice', displayName: 'Alice', policies: [], twoFactor: false, accessRevoked: false }],
+      items: [create(UserSchema, { name: 'alice', displayName: 'Alice', policies: [], twoFactor: false, accessRevoked: false })],
     });
     listAllDevices.mockResolvedValue({ items: [deviceA, deviceB] });
     deleteDevice.mockRejectedValue(new Error('permission denied'));
@@ -138,12 +140,12 @@ describe('AllDevices deletion', () => {
     listUsers
       .mockResolvedValueOnce({
         items: [
-          { name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: false },
-          { name: 'bob', displayName: 'Bob Roe', policies: [], twoFactor: false, accessRevoked: false },
+          create(UserSchema, { name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: false }),
+          create(UserSchema, { name: 'bob', displayName: 'Bob Roe', policies: [], twoFactor: false, accessRevoked: false }),
         ],
       })
       .mockResolvedValue({
-        items: [{ name: 'bob', displayName: 'Bob Roe', policies: [], twoFactor: false, accessRevoked: false }],
+        items: [create(UserSchema, { name: 'bob', displayName: 'Bob Roe', policies: [], twoFactor: false, accessRevoked: false })],
       });
     listAllDevices.mockResolvedValue({ items: [deviceB] });
     deleteUser.mockResolvedValue({});
@@ -166,8 +168,8 @@ describe('AllDevices deletion', () => {
   it('says what deleting a user removes, and that a revocation goes with it', async () => {
     listUsers.mockResolvedValue({
       items: [
-        { name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: true },
-        { name: 'bob', displayName: 'Bob Roe', policies: [], twoFactor: false, accessRevoked: false },
+        create(UserSchema, { name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: true }),
+        create(UserSchema, { name: 'bob', displayName: 'Bob Roe', policies: [], twoFactor: false, accessRevoked: false }),
       ],
     });
     listAllDevices.mockResolvedValue({ items: [] });
@@ -191,7 +193,7 @@ describe('AllDevices deletion', () => {
 
   it('tells the admin and keeps the user row when the user delete fails', async () => {
     listUsers.mockResolvedValue({
-      items: [{ name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: false }],
+      items: [create(UserSchema, { name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: false })],
     });
     listAllDevices.mockResolvedValue({ items: [deviceB] });
     deleteUser.mockRejectedValue(new Error('backend down'));

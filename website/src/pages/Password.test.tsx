@@ -38,7 +38,7 @@ import { toast } from '../components/Toast';
 import { InfoRes } from '../sdk/server_pb';
 import { Password } from './Password';
 
-const changePassword = vi.mocked(grpc.users.changePassword);
+const changePassword = vi.mocked(grpc.users.changePassword, { partial: true });
 const toasted = vi.mocked(toast);
 
 // anchored: "New password" is also the start of nothing else, but
@@ -51,7 +51,7 @@ const button = () => screen.getByRole('button', { name: 'Change password' });
 
 describe('changing your password', () => {
   beforeEach(() => {
-    AppState.setInfo({ passwordChangeEnabled: true } as InfoRes.AsObject);
+    AppState.setInfo({ passwordChangeEnabled: true } as InfoRes);
     changePassword.mockResolvedValue({ sessionsEnded: 0 });
   });
 
@@ -148,7 +148,7 @@ describe('changing your password', () => {
 
   // with an identity provider there is nothing here to change
   it('says so when the server keeps no password for this account', () => {
-    AppState.setInfo({ passwordChangeEnabled: false } as InfoRes.AsObject);
+    AppState.setInfo({ passwordChangeEnabled: false } as InfoRes);
     render(<Password />);
 
     expect(screen.getByText(/not kept by this server/)).toBeTruthy();

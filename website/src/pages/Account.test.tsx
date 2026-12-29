@@ -15,8 +15,8 @@ function Where() {
 }
 
 // the real routes of App.tsx, so that a broken redirect fails here
-function renderAt(path: string, info: Partial<InfoRes.AsObject> = {}) {
-  AppState.setInfo({ isAdmin: false, ...info } as InfoRes.AsObject);
+function renderAt(path: string, info: Partial<InfoRes> = {}) {
+  AppState.setInfo({ isAdmin: false, ...info } as InfoRes);
   return render(
     <MemoryRouter initialEntries={[path]}>
       <AppRoutes />

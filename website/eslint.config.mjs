@@ -4,7 +4,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
   {
-    // generated gRPC-web bindings and build output are not ours to lint
+    // the generated API client and build output are not ours to lint
     ignores: ['build/**', 'src/sdk/**', 'public/**'],
   },
   js.configs.recommended,

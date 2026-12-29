@@ -33,23 +33,23 @@ vi.mock('../../Api', () => ({
       setDeviceRoutes: vi.fn(),
     },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 vi.mock('../../components/Present', () => ({ confirm: vi.fn(), present: vi.fn() }));
 vi.mock('../../components/Toast', () => ({ toast: vi.fn() }));
 
-import { grpc } from '../../Api';
+import { dateToTimestamp, grpc } from '../../Api';
 import { AppState } from '../../AppState';
 import { Device } from '../../sdk/devices_pb';
 import { User } from '../../sdk/users_pb';
 import { AllDevices, filterDevices, filterUsers } from './AllDevices';
 
-const listUsers = vi.mocked(grpc.users.listUsers);
-const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
+const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
+const listAllDevices = vi.mocked(grpc.devices.listAllDevices, { partial: true });
 
-function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
+function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
     name: 'device',
     owner: 'alice',
@@ -61,16 +61,16 @@ function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
     address: '10.44.0.2/32',
     endpoint: '',
     connected: false,
-    receiveBytes: 0,
-    transmitBytes: 0,
+    receiveBytes: 0n,
+    transmitBytes: 0n,
     disabled: false,
     routes: [],
     ...overrides,
-  } as Device.AsObject;
+  } as Device;
 }
 
-function makeUser(overrides: Partial<User.AsObject> = {}): User.AsObject {
-  return { name: 'alice', displayName: 'Alice Example', policies: [], ...overrides } as User.AsObject;
+function makeUser(overrides: Partial<User> = {}): User {
+  return { name: 'alice', displayName: 'Alice Example', policies: [], ...overrides } as User;
 }
 
 describe('filterDevices', () => {
@@ -101,7 +101,7 @@ describe('filterDevices', () => {
       routes: ['192.168.5.0/24'],
     }),
   ];
-  const names = (result: Device.AsObject[]) => result.map((d) => d.name);
+  const names = (result: Device[]) => result.map((d) => d.name);
 
   it('keeps everything without a search', () => {
     expect(filterDevices(devices, '', 'all')).toHaveLength(4);
@@ -132,7 +132,7 @@ describe('filterDevices', () => {
   });
 
   it('counts a device past its expiry as blocked', () => {
-    const anHourAgo = { seconds: Math.round(Date.now() / 1000) - 3600, nanos: 0 };
+    const anHourAgo = dateToTimestamp(new Date(Date.now() - 3600 * 1000));
     const expired = makeDevice({ name: 'expired', expiresAt: anHourAgo });
     expect(names(filterDevices([expired, ...devices], '', 'blocked'))).toEqual(['expired', 'blocked-one']);
   });
@@ -144,7 +144,7 @@ describe('filterUsers', () => {
     makeUser({ name: 'bob', displayName: 'Bob Roe', policies: ['contractors'] }),
     makeUser({ name: 'carol', displayName: 'Carol', policies: [], twoFactor: false }),
   ];
-  const names = (result: User.AsObject[]) => result.map((u) => u.name);
+  const names = (result: User[]) => result.map((u) => u.name);
 
   it('keeps everything without a search', () => {
     expect(filterUsers(users, '')).toHaveLength(3);

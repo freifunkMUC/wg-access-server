@@ -2,7 +2,7 @@ import { observable, makeObservable, runInAction } from 'mobx';
 import { InfoRes } from './sdk/server_pb';
 
 class GlobalAppState {
-  info?: InfoRes.AsObject;
+  info?: InfoRes;
   loadingError?: string;
   darkMode: boolean;
 
@@ -25,7 +25,7 @@ class GlobalAppState {
     });
   }
 
-  setInfo(info: InfoRes.AsObject){
+  setInfo(info: InfoRes){
     runInAction(() => {
       this.info = info;
     });

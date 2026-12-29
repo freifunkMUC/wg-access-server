@@ -356,10 +356,10 @@ images to `screenshots/`. It needs Go and leaves nothing running.
 
 ### The API:
 
-The web UI talks to the server over [gRPC-Web](https://github.com/grpc/grpc-web). The API is
-served under `/api` by [connectrpc](https://connectrpc.com), which speaks gRPC-Web itself, as well
-as its own [Connect protocol](https://connectrpc.com/docs/protocol). The latter is plain HTTP and
-JSON, so with a session - here from the admin password - a request can be sent with curl:
+The API is served under `/api` by [connectrpc](https://connectrpc.com). The web UI uses its
+[Connect protocol](https://connectrpc.com/docs/protocol), which is plain HTTP and JSON, so with a
+session - here from the admin password - a request can be sent with curl. Clients that speak
+[gRPC-Web](https://github.com/grpc/grpc-web) work as well.
 
 ```sh
 curl -c cookies -d username=admin -d password=<password> https://localhost:8443/signin/simpleauth
@@ -368,9 +368,9 @@ curl -b cookies -H 'Content-Type: application/json' -d '{}' https://localhost:84
 
 For scripts, [API tokens](https://www.freie-netze.org/wg-access-server/auth/#api-tokens) replace the session.
 
-### gRPC code generation:
+### API code generation:
 
-The client communicates with the server via gRPC web. You can edit the API specification in `./proto/*.proto`.
+The API is specified in `./proto/*.proto`.
 
 After changing a service or message definition, you must regenerate the server and client code:
 
@@ -380,13 +380,12 @@ go install tool   # the code generators, pinned in go.mod
 cd website && npm run codegen
 ```
 
-Or use the Dockerfile at `proto/Dockerfile`:
+`codegen.sh` needs `protoc`; `npm run codegen` brings what it needs. Without `protoc`, use the Dockerfile at
+`proto/Dockerfile` for the server's part:
 
 ```sh
-docker build -f proto/Dockerfile --target proto-js -t wg-access-server-proto:js .
-docker build -f proto/Dockerfile --target proto-go -t wg-access-server-proto:go .
-docker run --rm --user "$(id -u):$(id -g)" -v `pwd`/proto:/proto -v `pwd`/website/src/sdk:/code/src/sdk wg-access-server-proto:js
-docker run --rm --user "$(id -u):$(id -g)" -v `pwd`/proto:/code/proto wg-access-server-proto:go
+docker build -f proto/Dockerfile -t wg-access-server-proto .
+docker run --rm --user "$(id -u):$(id -g)" -v `pwd`/proto:/code/proto wg-access-server-proto
 ```
 
 ## License

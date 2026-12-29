@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { create } from '@bufbuild/protobuf';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,8 +9,8 @@ vi.mock('../Api', () => ({
     users: { listUsers: vi.fn(), deleteUser: vi.fn() },
     devices: { listAllDevices: vi.fn(), listDevices: vi.fn(), addDevice: vi.fn(), deleteDevice: vi.fn() },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 vi.mock('./Toast', () => ({
@@ -24,9 +25,10 @@ vi.mock('./Present', () => ({
 import { grpc } from '../Api';
 import { toast } from './Toast';
 import { ImportExportDelete } from './ImportExportDelete';
-import { Device } from '../sdk/devices_pb';
+import { Device, DeviceSchema } from '../sdk/devices_pb';
 
-const addDevice = vi.mocked(grpc.devices.addDevice);
+const addDevice = vi.mocked(grpc.devices.addDevice, { partial: true });
+const listDevices = vi.mocked(grpc.devices.listDevices, { partial: true });
 const toastMock = vi.mocked(toast);
 
 const DEVICES_JSON = JSON.stringify([{ name: 'imported-device', publicKey: 'pubkey-1' }]);
@@ -65,7 +67,7 @@ function selectFile(input: HTMLInputElement, file: File) {
 
 describe('ImportExportDelete import input reset', () => {
   beforeEach(() => {
-    addDevice.mockResolvedValue({} as Device.AsObject);
+    addDevice.mockResolvedValue({} as Device);
   });
 
   afterEach(() => {
@@ -123,5 +125,63 @@ describe('ImportExportDelete import input reset', () => {
       );
     });
     expect(addDevice).not.toHaveBeenCalled();
+  });
+});
+
+describe('ImportExportDelete export', () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    vi.restoreAllMocks();
+  });
+
+  // The file is read again by an import, maybe of another version: its fields
+  // and the plain numbers have to stay as they are.
+  it('writes every field of a device as plain JSON', async () => {
+    listDevices.mockResolvedValue({
+      items: [
+        create(DeviceSchema, {
+          name: 'laptop',
+          owner: 'alice',
+          publicKey: 'pubkey',
+          address: '10.44.0.2/32',
+          createdAt: { seconds: 1798573451n, nanos: 927768613 },
+          receiveBytes: 5000000000n,
+        }),
+      ],
+    });
+    const blobs: Blob[] = [];
+    URL.createObjectURL = (blob) => blobs.push(blob as Blob) + '';
+    URL.revokeObjectURL = () => {};
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    render(<ImportExportDelete onRefresh={() => {}} />);
+    fireEvent.click(screen.getByText('Export devices'));
+
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith({ text: 'Devices exported successfully', intent: 'success' }));
+    const file = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.readAsText(blobs[0]);
+    });
+    expect(JSON.parse(file as string)).toEqual([
+      {
+        name: 'laptop',
+        owner: 'alice',
+        publicKey: 'pubkey',
+        address: '10.44.0.2/32',
+        createdAt: { seconds: 1798573451, nanos: 927768613 },
+        connected: false,
+        receiveBytes: 5000000000,
+        transmitBytes: 0,
+        endpoint: '',
+        ownerName: '',
+        ownerEmail: '',
+        ownerProvider: '',
+        presharedKey: '',
+        disabled: false,
+        routes: [],
+      },
+    ]);
   });
 });

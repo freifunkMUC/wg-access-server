@@ -59,7 +59,7 @@ func testDevice(owner, name string) *storage.Device {
 	}
 }
 
-// The web UI talks gRPC-Web, which Connect serves itself.
+// Up to v1.7 the web UI talked gRPC-Web, which Connect serves itself.
 func TestConnectServesTheGrpcWebProtocol(t *testing.T) {
 	url := connectServerFor(t, "alice", true, testDevice("alice", "laptop"))
 
@@ -74,10 +74,11 @@ func TestConnectServesTheGrpcWebProtocol(t *testing.T) {
 	}
 }
 
+// The web UI sends JSON over the Connect protocol.
 func TestConnectServesItsOwnProtocol(t *testing.T) {
 	url := connectServerFor(t, "alice", true, testDevice("alice", "laptop"))
 
-	client := protoconnect.NewDevicesClient(http.DefaultClient, url)
+	client := protoconnect.NewDevicesClient(http.DefaultClient, url, connect.WithProtoJSON())
 
 	res, err := client.ListDevices(context.Background(), connect.NewRequest(&proto.ListDevicesReq{}))
 	if err != nil {

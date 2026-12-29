@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from '@bufbuild/protobuf';
 
 // AppState reads window.matchMedia at module load time; jsdom does not
 // implement it, so stub it before any imports are evaluated.
@@ -33,8 +34,8 @@ vi.mock('../../Api', () => ({
       setDeviceRoutes: vi.fn(),
     },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 vi.mock('../../components/Present', () => ({
@@ -48,14 +49,15 @@ import { grpc } from '../../Api';
 import { AppState } from '../../AppState';
 import { toast } from '../../components/Toast';
 import { Device } from '../../sdk/devices_pb';
+import { UserSchema } from '../../sdk/users_pb';
 import { AllDevices, parseRoutes } from './AllDevices';
 
-const listUsers = vi.mocked(grpc.users.listUsers);
-const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
-const setDeviceRoutes = vi.mocked(grpc.devices.setDeviceRoutes);
+const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
+const listAllDevices = vi.mocked(grpc.devices.listAllDevices, { partial: true });
+const setDeviceRoutes = vi.mocked(grpc.devices.setDeviceRoutes, { partial: true });
 const toastMock = vi.mocked(toast);
 
-function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
+function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
     name: 'site',
     owner: 'alice',
@@ -67,12 +69,12 @@ function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
     address: '10.44.0.2/32',
     endpoint: '',
     connected: false,
-    receiveBytes: 0,
-    transmitBytes: 0,
+    receiveBytes: 0n,
+    transmitBytes: 0n,
     disabled: false,
     routes: [],
     ...overrides,
-  } as Device.AsObject;
+  } as Device;
 }
 
 describe('AllDevices routes', () => {
@@ -80,7 +82,7 @@ describe('AllDevices routes', () => {
     AppState.clearLoadingError();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     listUsers.mockResolvedValue({
-      items: [{ name: 'alice', displayName: 'Alice', policies: [], twoFactor: false, accessRevoked: false }],
+      items: [create(UserSchema, { name: 'alice', displayName: 'Alice', policies: [], twoFactor: false, accessRevoked: false })],
     });
   });
 
@@ -117,7 +119,7 @@ describe('AllDevices routes', () => {
     await waitFor(() => {
       expect(setDeviceRoutes).toHaveBeenCalledWith({
         name: 'site',
-        owner: { value: 'alice' },
+        owner: 'alice',
         routes: ['192.168.5.0/24', '2001:db8:5::/48'],
       });
     });
@@ -140,7 +142,7 @@ describe('AllDevices routes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
-      expect(setDeviceRoutes).toHaveBeenCalledWith({ name: 'site', owner: { value: 'alice' }, routes: [] });
+      expect(setDeviceRoutes).toHaveBeenCalledWith({ name: 'site', owner: 'alice', routes: [] });
     });
   });
 

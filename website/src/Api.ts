@@ -1,4 +1,7 @@
-import { Timestamp } from 'google-protobuf/google/protobuf/timestamp_pb';
+import { create } from '@bufbuild/protobuf';
+import { Timestamp, timestampDate, TimestampSchema } from '@bufbuild/protobuf/wkt';
+import { createClient } from '@connectrpc/connect';
+import { createConnectTransport } from '@connectrpc/connect-web';
 import { Devices } from './sdk/devices_pb';
 import { Server } from './sdk/server_pb';
 import { Sessions } from './sdk/sessions_pb';
@@ -7,37 +10,21 @@ import { Users } from './sdk/users_pb';
 
 const backend = window.location.origin + '/api';
 
+const transport = createConnectTransport({ baseUrl: backend });
+
 export const grpc = {
-  server: new Server(backend),
-  users: new Users(backend),
-  devices: new Devices(backend),
-  sessions: new Sessions(backend),
-  tokens: new Tokens(backend),
+  server: createClient(Server, transport),
+  users: createClient(Users, transport),
+  devices: createClient(Devices, transport),
+  sessions: createClient(Sessions, transport),
+  tokens: createClient(Tokens, transport),
 };
 
-// https://github.com/SafetyCulture/grpc-web-devtools
-declare global {
-  interface Window {
-    __GRPCWEB_DEVTOOLS__?: (clients: unknown[]) => void;
-  }
-}
-
-const devtools = window.__GRPCWEB_DEVTOOLS__;
-if (devtools) {
-  devtools(Object.values(grpc));
-}
-
 // utils
-export function toDate(timestamp: Timestamp.AsObject): Date {
-  const t = new Timestamp();
-  t.setSeconds(timestamp.seconds);
-  t.setNanos(timestamp.nanos);
-  return t.toDate();
+export function toDate(timestamp: Timestamp): Date {
+  return timestampDate(timestamp);
 }
 
-export function dateToTimestamp(date: Date): Timestamp.AsObject {
-  return {
-    seconds: Math.round(date.getTime() / 1000),
-    nanos: 0,
-  };
+export function dateToTimestamp(date: Date): Timestamp {
+  return create(TimestampSchema, { seconds: BigInt(Math.round(date.getTime() / 1000)) });
 }

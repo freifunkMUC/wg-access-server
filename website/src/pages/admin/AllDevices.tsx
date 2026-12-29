@@ -31,7 +31,7 @@ import { confirm } from '../../components/Present';
 import { toast } from '../../components/Toast';
 import { Device, SetDeviceAccessReq } from '../../sdk/devices_pb';
 import { User } from '../../sdk/users_pb';
-import { accessRank, deviceAccess, errorMessage, formatBytes, lastSeen } from '../../Util';
+import { accessRank, deviceAccess, errorMessage, formatBytes, lastSeen, toJson } from '../../Util';
 import { useLoaded } from '../../hooks';
 import { Loading } from '../../components/Loading';
 import { Error } from '../../components/Error';
@@ -52,7 +52,7 @@ export function whoIs(displayName: string | undefined, account: string): string 
   return displayName && displayName !== account ? `${displayName} (${account})` : account;
 }
 
-export function deviceKey(device: Pick<Device.AsObject, 'owner' | 'name'>): string {
+export function deviceKey(device: Pick<Device, 'owner' | 'name'>): string {
   return `${device.owner}/${device.name}`;
 }
 
@@ -86,7 +86,10 @@ export async function runAll<T>(
   return { done, failed };
 }
 
-type SortColumn = keyof Device.AsObject | 'download' | 'upload' | 'connected' | 'access';
+// a change to the access of a device: what is not named stays as it is
+type AccessChange = Partial<Omit<SetDeviceAccessReq, '$typeName'>>;
+
+type SortColumn = keyof Device | 'download' | 'upload' | 'connected' | 'access';
 
 export const AllDevices = observer(function AllDevices() {
   const [sortBy, setSortBy] = React.useState<SortColumn>('lastHandshakeTime');
@@ -101,9 +104,9 @@ export const AllDevices = observer(function AllDevices() {
   const [userPage, setUserPage] = React.useState(0);
   const [usersPerPage, setUsersPerPage] = React.useState(25);
   // the device whose expiry date is being changed, if any
-  const [expiryDevice, setExpiryDevice] = React.useState<Device.AsObject>();
+  const [expiryDevice, setExpiryDevice] = React.useState<Device>();
   // ... and the one whose networks are being changed
-  const [routesDevice, setRoutesDevice] = React.useState<Device.AsObject>();
+  const [routesDevice, setRoutesDevice] = React.useState<Device>();
   // the devices ticked for an action on all of them at once, by deviceKey
   const [selected, setSelected] = React.useState<ReadonlySet<string>>(new Set());
   // whether one of those actions is running, so it cannot be started twice
@@ -158,7 +161,7 @@ export const AllDevices = observer(function AllDevices() {
   // Deleting a user is more than their devices: the server forgets them, and
   // with that a revocation. The question says so - an admin tidying up
   // somebody they revoked would otherwise let them back in.
-  const deleteUser = async (user: User.AsObject) => {
+  const deleteUser = async (user: User) => {
     const whom = whoIs(user.displayName, user.name);
     const question =
       `Delete ${whom}? Their devices are deleted, they are signed out everywhere and their API tokens are revoked. ` +
@@ -186,7 +189,7 @@ export const AllDevices = observer(function AllDevices() {
   // anything: their devices keep their keys and addresses, so lifting the
   // blocks gives the access back without them setting up a client anew. It
   // also keeps them from signing in until a block is lifted again.
-  const revokeAccess = async (user: User.AsObject) => {
+  const revokeAccess = async (user: User) => {
     const whom = user.displayName || user.name;
     if (
       !(await confirm(
@@ -217,7 +220,7 @@ export const AllDevices = observer(function AllDevices() {
   // resetTwoFactor takes somebody's second factor away, for an admin helping
   // a person whose phone is gone. Their password alone then signs them in, so
   // it is as much trust as handing out a password - and the question says so.
-  const resetTwoFactor = async (user: User.AsObject) => {
+  const resetTwoFactor = async (user: User) => {
     const whom = user.displayName || user.name;
     if (
       !(await confirm(
@@ -240,11 +243,11 @@ export const AllDevices = observer(function AllDevices() {
   // setAccess sends one change - blocking a device, or its expiry date - and
   // leaves the other as it is, so two admins working at the same time do not
   // undo each other.
-  const setAccess = async (device: Device.AsObject, change: Partial<SetDeviceAccessReq.AsObject>, done: string) => {
+  const setAccess = async (device: Device, change: AccessChange, done: string) => {
     try {
       await grpc.devices.setDeviceAccess({
         name: device.name,
-        owner: { value: device.owner },
+        owner: device.owner,
         clearExpiresAt: false,
         ...change,
       });
@@ -261,7 +264,7 @@ export const AllDevices = observer(function AllDevices() {
   // Lifting the block of one device is what gives somebody whose access was
   // revoked their access back, sign-in included. Those are named, so that it
   // does not happen by the way.
-  const revokedOwners = (devices: Device.AsObject[]) => {
+  const revokedOwners = (devices: Device[]) => {
     const revoked = new Set((userResource.current ?? []).filter((user) => user.accessRevoked).map((user) => user.name));
     const owners = new Map<string, string>();
     for (const device of devices) {
@@ -272,7 +275,7 @@ export const AllDevices = observer(function AllDevices() {
     return [...owners.values()];
   };
 
-  const toggleBlocked = async (device: Device.AsObject) => {
+  const toggleBlocked = async (device: Device) => {
     const blocked = !device.disabled;
     const [revoked] = blocked ? [] : revokedOwners([device]);
     if (
@@ -286,16 +289,16 @@ export const AllDevices = observer(function AllDevices() {
     }
     return setAccess(
       device,
-      { disabled: { value: blocked } },
+      { disabled: blocked },
       blocked
         ? `${device.name} is blocked and cannot connect any more`
         : `${device.name} may connect again - the configuration the user has keeps working`,
     );
   };
 
-  const setRoutes = async (device: Device.AsObject, routes: string[]) => {
+  const setRoutes = async (device: Device, routes: string[]) => {
     try {
-      await grpc.devices.setDeviceRoutes({ name: device.name, owner: { value: device.owner }, routes });
+      await grpc.devices.setDeviceRoutes({ name: device.name, owner: device.owner, routes });
       toast({
         text: routes.length
           ? `${device.name} now carries the traffic for ${routes.join(', ')}`
@@ -311,7 +314,7 @@ export const AllDevices = observer(function AllDevices() {
     }
   };
 
-  const toggleSelected = (device: Device.AsObject) => {
+  const toggleSelected = (device: Device) => {
     const next = new Set(selected);
     const key = deviceKey(device);
     if (!next.delete(key)) {
@@ -334,7 +337,7 @@ export const AllDevices = observer(function AllDevices() {
   // A failure in the middle does not stop the rest: the others have nothing to
   // do with it, and leaving half a selection untouched is worse than saying
   // that two of twelve did not work.
-  const bulk = async (question: string, action: (device: Device.AsObject) => Promise<unknown>, done: string) => {
+  const bulk = async (question: string, action: (device: Device) => Promise<unknown>, done: string) => {
     const devices = selectedDevices;
     if (devices.length === 0 || !(await confirm(question))) {
       return;
@@ -368,9 +371,9 @@ export const AllDevices = observer(function AllDevices() {
       (device) =>
         grpc.devices.setDeviceAccess({
           name: device.name,
-          owner: { value: device.owner },
+          owner: device.owner,
           clearExpiresAt: false,
-          disabled: { value: blocked },
+          disabled: blocked,
         }),
       blocked ? 'blocked' : 'unblocked',
     );
@@ -379,11 +382,11 @@ export const AllDevices = observer(function AllDevices() {
   const deleteSelected = () =>
     bulk(
       `Delete ${count(selectedDevices.length, 'device')}? This cannot be undone, and their users have to set up a new device to connect again.`,
-      (device) => grpc.devices.deleteDevice({ name: device.name, owner: { value: device.owner } }),
+      (device) => grpc.devices.deleteDevice({ name: device.name, owner: device.owner }),
       'deleted',
     );
 
-  const deleteDevice = async (device: Device.AsObject) => {
+  const deleteDevice = async (device: Device) => {
     if (
       await confirm(
         'Are you sure you want to delete ' + device.name + ' from ' + whoIs(device.ownerName, device.owner) + '?',
@@ -392,7 +395,7 @@ export const AllDevices = observer(function AllDevices() {
       try {
         await grpc.devices.deleteDevice({
           name: device.name,
-          owner: { value: device.owner },
+          owner: device.owner,
         });
         await deviceResource.refresh();
       } catch (error) {
@@ -793,7 +796,7 @@ export const AllDevices = observer(function AllDevices() {
         Server Info
       </Typography>
       <code>
-        <pre>{JSON.stringify(AppState.info, null, 2)}</pre>
+        <pre>{toJson(AppState.info)}</pre>
       </code>
 
       {routesDevice && (
@@ -826,7 +829,7 @@ export const AllDevices = observer(function AllDevices() {
 
 // AccessCell says whether a device may connect. A device with unlimited access
 // is the normal case and shows nothing, so the eye is drawn to the others.
-function AccessCell({ device }: { device: Device.AsObject }) {
+function AccessCell({ device }: { device: Device }) {
   const access = deviceAccess(device);
   if (!access) {
     return <>-</>;
@@ -855,9 +858,9 @@ function AccountName({ shown, account }: { shown: string | undefined; account: s
 }
 
 interface ExpiryDialogProps {
-  device: Device.AsObject;
+  device: Device;
   onClose: () => void;
-  onSubmit: (change: Partial<SetDeviceAccessReq.AsObject>, done: string) => void;
+  onSubmit: (change: AccessChange, done: string) => void;
 }
 
 // ExpiryDialog asks for the day a device's access ends. A date is what an admin
@@ -916,7 +919,7 @@ export function ExpiryDialog({ device, onClose, onSubmit }: ExpiryDialogProps) {
 }
 
 interface RoutesDialogProps {
-  device: Device.AsObject;
+  device: Device;
   onClose: () => void;
   onSubmit: (routes: string[]) => void;
 }
@@ -1007,11 +1010,11 @@ export type DeviceState = 'all' | 'connected' | 'blocked' | 'routing';
 // name of the device, who it belongs to however they are named, its addresses
 // and the networks behind it.
 export function filterDevices(
-  devices: Device.AsObject[] | null | undefined,
+  devices: Device[] | null | undefined,
   query: string,
   state: DeviceState,
   now: Date = new Date(),
-): Device.AsObject[] {
+): Device[] {
   if (!devices) {
     return [];
   }
@@ -1049,7 +1052,7 @@ export function filterDevices(
 // filterUsers keeps the users a search leaves, by what they are called and by
 // the policies they are in - "who is in contractors" is a question an admin
 // asks of this table.
-export function filterUsers(users: User.AsObject[] | null | undefined, query: string): User.AsObject[] {
+export function filterUsers(users: User[] | null | undefined, query: string): User[] {
   if (!users) {
     return [];
   }
@@ -1065,26 +1068,26 @@ export function filterUsers(users: User.AsObject[] | null | undefined, query: st
 
 // sortDevices orders the table by the column its header was last clicked on.
 export function sortDevices(
-  devices: Device.AsObject[] | null | undefined,
+  devices: Device[] | null | undefined,
   sortBy: SortColumn,
   sortOrder: 'asc' | 'desc',
-): Device.AsObject[] {
+): Device[] {
   if (!devices) {
     return [];
   }
 
   // sortBy also covers the derived columns handled below, which are not keys
-  // of Device.AsObject, so look the value up dynamically and keep only what
+  // of Device, so look the value up dynamically and keep only what
   // the comparisons further down can actually handle.
-  const valueOf = (device: Device.AsObject): string | number | undefined => {
+  const valueOf = (device: Device): string | number | undefined => {
     if (sortBy === 'lastHandshakeTime') {
-      return device.lastHandshakeTime ? device.lastHandshakeTime.seconds : 0;
+      return device.lastHandshakeTime ? Number(device.lastHandshakeTime.seconds) : 0;
     }
     if (sortBy === 'download') {
-      return device.transmitBytes;
+      return Number(device.transmitBytes);
     }
     if (sortBy === 'upload') {
-      return device.receiveBytes;
+      return Number(device.receiveBytes);
     }
     if (sortBy === 'connected') {
       return device.connected ? 1 : 0;

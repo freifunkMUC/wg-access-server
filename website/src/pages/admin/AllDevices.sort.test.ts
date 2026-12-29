@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import { create } from '@bufbuild/protobuf';
+import { TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { sortDevices } from './AllDevices';
 import { Device } from '../../sdk/devices_pb';
 
-vi.mock('../../Api', () => ({ grpc: {}, toDate: (t: { seconds: number }) => new Date(t.seconds * 1000) }));
+vi.mock('../../Api', () => ({ grpc: {}, toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000) }));
 
-function device(overrides: Partial<Device.AsObject>): Device.AsObject {
-  return { name: 'device', ownerName: 'owner', connected: false, ...overrides } as Device.AsObject;
+function device(overrides: Partial<Device>): Device {
+  return { name: 'device', ownerName: 'owner', connected: false, ...overrides } as Device;
 }
 
 describe('sortDevices', () => {
@@ -33,8 +35,8 @@ describe('sortDevices', () => {
 
   it('sorts by the traffic columns, which are not the column names', () => {
     const devices = [
-      device({ name: 'quiet', transmitBytes: 10, receiveBytes: 900 }),
-      device({ name: 'busy', transmitBytes: 100, receiveBytes: 9 }),
+      device({ name: 'quiet', transmitBytes: 10n, receiveBytes: 900n }),
+      device({ name: 'busy', transmitBytes: 100n, receiveBytes: 9n }),
     ];
     expect(sortDevices(devices, 'download', 'desc').map((d) => d.name)).toEqual(['busy', 'quiet']);
     expect(sortDevices(devices, 'upload', 'desc').map((d) => d.name)).toEqual(['quiet', 'busy']);
@@ -43,7 +45,7 @@ describe('sortDevices', () => {
   it('treats a device that never connected as the oldest handshake', () => {
     const devices = [
       device({ name: 'never' }),
-      device({ name: 'recent', lastHandshakeTime: { seconds: 100, nanos: 0 } }),
+      device({ name: 'recent', lastHandshakeTime: create(TimestampSchema, { seconds: 100n }) }),
     ];
     expect(sortDevices(devices, 'lastHandshakeTime', 'desc').map((d) => d.name)).toEqual(['recent', 'never']);
   });

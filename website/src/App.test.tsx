@@ -46,7 +46,7 @@ describe('App footer', () => {
   });
 
   it('shows the version once the server info has loaded', () => {
-    AppState.info = { buildInfo: { version: 'v1.2.3', commit: 'abcdef0' } } as InfoRes.AsObject;
+    AppState.info = { buildInfo: { version: 'v1.2.3', commit: 'abcdef0' } } as InfoRes;
     render(<Footer />);
     expect(expectFooter().textContent).toContain('v1.2.3');
   });
