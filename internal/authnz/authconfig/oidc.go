@@ -528,6 +528,10 @@ func verifyEmailDomain(allowedDomains []string, email string) (string, bool) {
 func evaluateClaimMapping(claimMapping map[string]ruleExpression, oidcClaims map[string]interface{}) (*authsession.Claims, error) {
 	claims := &authsession.Claims{}
 	for claimName, rule := range claimMapping {
+		if missing, ok := missingClaim(rule, oidcClaims); ok {
+			logrus.Warnf("The rule of claim '%s' names the claim '%s', which the identity provider did not send: the rule does not apply to this sign-in", claimName, missing)
+			continue
+		}
 		result, err := rule.Evaluate(oidcClaims)
 		if err != nil {
 			return nil, err
@@ -554,6 +558,10 @@ func evaluatePolicyMapping(claims *authsession.Claims, policyMapping map[string]
 	sort.Strings(names)
 
 	for _, name := range names {
+		if missing, ok := missingClaim(policyMapping[name], oidcClaims); ok {
+			logrus.Warnf("The rule of policy '%s' names the claim '%s', which the identity provider did not send: the rule does not apply to this sign-in", name, missing)
+			continue
+		}
 		result, err := policyMapping[name].Evaluate(oidcClaims)
 		if err != nil {
 			return fmt.Errorf("failed to evaluate the rule of policy '%s': %w", name, err)
@@ -566,6 +574,23 @@ func evaluatePolicyMapping(claims *authsession.Claims, policyMapping map[string]
 		}
 	}
 	return nil
+}
+
+// missingClaim returns a claim the rule names and the provider did not send.
+// Providers leave out what is empty - somebody in no group has no 'groups' -
+// and such a rule cannot be worked out. It is then taken as not matched,
+// whatever it says: putting an empty list in place of the claim would turn a
+// negated rule into a yes, and hand out what the rule guards.
+func missingClaim(rule ruleExpression, oidcClaims map[string]interface{}) (string, bool) {
+	if rule.EvaluableExpression == nil {
+		return "", false
+	}
+	for _, name := range rule.Vars() {
+		if _, sent := oidcClaims[name]; !sent {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 type ruleExpression struct {

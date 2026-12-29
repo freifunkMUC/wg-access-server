@@ -226,6 +226,16 @@ when they sign in again, as an admin right does today.
 
 Somebody in no policy, and everybody signing in through basic or simple auth, keeps `vpn.allowedIPs`.
 
+**A rule over a claim the provider did not send does not apply.** Keycloak, Dex and others leave a
+claim out when it is empty, so somebody who is in no group has no `groups` claim at all. Their
+sign-in goes through, the rule counts as not matched - also a negated one such as
+`!('Guests' in groups)` - and the log names the rule and the claim. This holds for `claimMapping`
+too: no `admin`, and no claim for `accessClaim`, so a server that asks for an access claim still
+refuses them. Up to v1.6.0 such a sign-in was refused with a `400`, and the person kept the policies
+of their last sign-in. Now they are in no policy and their devices may reach `vpn.allowedIPs`. If
+that is more than a policy gives, keep people without a group out with `accessClaim`, or narrow
+`vpn.allowedIPs` to what everybody may reach.
+
 The admin page shows which policies somebody ended up in, which is how a rule is checked against
 what the provider actually sends.
 
