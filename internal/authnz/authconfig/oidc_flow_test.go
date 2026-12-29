@@ -49,6 +49,11 @@ type fakeIDP struct {
 	noIDToken bool
 	// noNonce leaves the nonce claim out of the ID token
 	noNonce bool
+	// stalled keeps the token and UserInfo endpoints from answering until
+	// it is closed, when it is set
+	stalled chan struct{}
+	// stallUserInfo stalls only the UserInfo endpoint
+	stallUserInfo bool
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
@@ -98,6 +103,10 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	})
 
 	handler.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		if idp.stalled != nil && !idp.stallUserInfo {
+			<-idp.stalled
+			return
+		}
 		idp.verifier = r.FormValue("code_verifier")
 		if idp.tokenFails {
 			w.Header().Set("Content-Type", "application/json")
@@ -133,6 +142,10 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	})
 
 	handler.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		if idp.stalled != nil {
+			<-idp.stalled
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(idp.userInfo)
 	})

@@ -41,3 +41,39 @@ func TestOIDCProviderDownAtStartup(t *testing.T) {
 	rec = doCallback(t, router, query.Get("state"), cookies)
 	require.Less(t, rec.Code, http.StatusBadRequest)
 }
+
+// A provider that takes the connection and then says nothing must not hold a
+// sign-in for as long as the browser cares to wait: the calls of the callback
+// have the timeout the discovery has.
+func TestOIDCCallbackDoesNotWaitForAProviderThatDoesNotAnswer(t *testing.T) {
+	for name, userInfo := range map[string]bool{"the token endpoint": false, "the UserInfo endpoint": true} {
+		t.Run(name, func(t *testing.T) {
+			idp, provider, runtime, router := newOIDCFlowWith(t, func(config *OIDCConfig) {
+				config.ClaimsFromIDToken = !userInfo
+			})
+			state, nonce, cookies := doLogin(t, provider, runtime)
+			idp.tokenNonce = nonce
+			idp.userInfo = map[string]interface{}{"sub": "test-subject"}
+
+			previous := discoveryTimeout
+			discoveryTimeout = 200 * time.Millisecond
+			t.Cleanup(func() { discoveryTimeout = previous })
+			idp.stallUserInfo = userInfo
+			idp.stalled = make(chan struct{})
+			// before the server closes, which waits for its handlers
+			defer close(idp.stalled)
+
+			answered := make(chan int, 1)
+			go func() { answered <- doCallback(t, router, state, cookies).Code }()
+
+			select {
+			case code := <-answered:
+				if code != http.StatusBadGateway {
+					t.Errorf("the callback answered %d, want %d", code, http.StatusBadGateway)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the callback is still waiting for the provider")
+			}
+		})
+	}
+}

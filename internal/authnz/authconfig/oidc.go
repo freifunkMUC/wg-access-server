@@ -253,13 +253,19 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 
 		authCode := r.FormValue("code")
 
+		// The calls to the provider below get the timeout the discovery
+		// has. Without one a provider that accepts the connection and then
+		// says nothing holds the sign-in, and a connection, until the
+		// browser gives up.
+		ctx := oidc.ClientContext(r.Context(), &http.Client{Timeout: discoveryTimeout})
+
 		// 6. Client requests a response using the Authorization Code at the Token Endpoint.
 		// 7. Client receives a response that contains an ID Token and Access Token in the response body.
 		var exchangeOptions []oauth2.AuthCodeOption
 		if s.Verifier != nil {
 			exchangeOptions = append(exchangeOptions, oauth2.VerifierOption(*s.Verifier))
 		}
-		oauth2Token, err := oauthConfig.Exchange(r.Context(), authCode, exchangeOptions...)
+		oauth2Token, err := oauthConfig.Exchange(ctx, authCode, exchangeOptions...)
 		if err != nil {
 			signInFailed(w, fmt.Errorf("unable to exchange tokens: %w", err))
 			return
@@ -270,7 +276,7 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 		if !c.ClaimsFromIDToken {
 			// Use the UserInfo endpoint to retrieve the claims
 			logrus.Debug("Retrieving claims from UserInfo endpoint")
-			info, err := provider.UserInfo(r.Context(), oauthConfig.TokenSource(r.Context(), oauth2Token))
+			info, err := provider.UserInfo(ctx, oauthConfig.TokenSource(ctx, oauth2Token))
 			if err != nil {
 				signInFailed(w, fmt.Errorf("unable to get UserInfo: %w", err))
 				return
@@ -304,7 +310,7 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 				return
 			}
 			// Parse and verify ID Token payload
-			idToken, err := verifier.Verify(r.Context(), rawIDToken)
+			idToken, err := verifier.Verify(ctx, rawIDToken)
 			if err != nil {
 				signInFailed(w, fmt.Errorf("failed to verify ID token: %w", err))
 				return
