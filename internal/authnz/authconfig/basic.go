@@ -94,6 +94,10 @@ func basicAuthLogin(c *BasicAuthConfig, runtime *authruntime.ProviderRuntime, th
 				return
 			}
 
+			if refuseUnmarked(r, u, mark) {
+				http.Error(w, markUnreadText, http.StatusServiceUnavailable)
+				return
+			}
 			throttle.recordSuccess(u)
 			session := &authsession.AuthSession{
 				Identity: &authsession.Identity{

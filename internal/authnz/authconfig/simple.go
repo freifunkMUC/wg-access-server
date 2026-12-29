@@ -120,6 +120,11 @@ func simpleAuthPostEndpoint(c *SimpleAuthConfig, runtime *authruntime.ProviderRu
 		// Every way out of a right password returns, so reaching past this
 		// block means the credentials were not right.
 		if ok {
+			if refuseUnmarked(r, u, mark) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				renderLoginError(w, runtime, markUnreadText)
+				return
+			}
 			throttle.recordSuccess(u)
 
 			// A right password is the whole login only for somebody without
@@ -217,6 +222,10 @@ func finishWithCode(w http.ResponseWriter, r *http.Request, runtime *ProviderRun
 	}
 
 	username := session.Pending.Subject
+	if pendingPasswordChanged(r, runtime, session.Pending) {
+		runtime.Restart(w, r)
+		return
+	}
 	if !throttle.beginSecondFactor(username) {
 		refuseSecondFactor(w, runtime, username, r.RemoteAddr)
 		return
@@ -241,6 +250,10 @@ func finishWithCode(w http.ResponseWriter, r *http.Request, runtime *ProviderRun
 		return
 	}
 	// the password step may be minutes old
+	if startedBefore(session.Pending) {
+		runtime.Done(w, r)
+		return
+	}
 	if passwordChangedSince(w, r, runtime, signedIn, session.Pending.PasswordMark) {
 		runtime.Restart(w, r)
 		return
@@ -321,6 +334,10 @@ func finishWithPasskey(w http.ResponseWriter, r *http.Request, runtime *Provider
 	}
 
 	username := session.Pending.Subject
+	if pendingPasswordChanged(r, runtime, session.Pending) {
+		runtime.Restart(w, r)
+		return
+	}
 	if !throttle.beginSecondFactor(username) {
 		refuseSecondFactor(w, runtime, username, r.RemoteAddr)
 		return
@@ -343,6 +360,10 @@ func finishWithPasskey(w http.ResponseWriter, r *http.Request, runtime *Provider
 	signedIn := sessionFor(username)
 	if err := runtime.SetSession(w, r, signedIn); err != nil {
 		sessionNotStarted(w, r, err, "after the passkey")
+		return
+	}
+	if startedBefore(session.Pending) {
+		runtime.Done(w, r)
 		return
 	}
 	if passwordChangedSince(w, r, runtime, signedIn, session.Pending.PasswordMark) {

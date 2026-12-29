@@ -267,7 +267,9 @@ Somebody signed in that way can now set their own instead, under *Account settin
 - Changing it **ends every other session** of that person **and revokes their API tokens**.
   Whoever knew the old password may be holding a session, or have made a token with it.
   A sign-in with the old password that is under way at that moment, or still waiting for its second
-  factor, gets no session either and is asked to sign in again.
+  factor, gets no session either and is asked to sign in again. For the second factor that is
+  looked at before the code, so a code or recovery code is not used up by it. A second step whose
+  password was given to v1.6.0, during an upgrade, is completed as that version would have.
 - It is stored as **bcrypt**, which salts every hash itself: the salt is part of the stored string,
   so the same password set by two people does not look the same, and one precomputed set of hashes
   cannot be tried against the whole table. The configured entries are whatever an admin wrote -
