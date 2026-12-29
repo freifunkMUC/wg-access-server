@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
 	"github.com/freifunkMUC/wg-access-server/internal/traces"
@@ -187,7 +189,31 @@ func (p *ProviderRuntime) HasOtherProviders() bool {
 	return p.otherProviders
 }
 
+// maxStoredLength is how long a display name or an email address may be: the
+// size of the columns they are kept in.
+const maxStoredLength = 255
+
+// storable cuts what an identity provider says about somebody down to what
+// every storage backend keeps. A name of 300 characters does not fit the
+// column on MySQL, and PostgreSQL takes no NUL in a text; the write of the
+// user then failed while the sign-in went on, so the access policies of the
+// sign-in before stayed in force.
+func storable(value string) string {
+	value = strings.ReplaceAll(value, "\x00", "")
+	if utf8.RuneCountInString(value) > maxStoredLength {
+		value = string([]rune(value)[:maxStoredLength])
+	}
+	return value
+}
+
 func (p *ProviderRuntime) SetSession(w http.ResponseWriter, r *http.Request, s *authsession.AuthSession) error {
+	// here, because every provider passes through and what is stored - the
+	// session, the user, the devices - takes the name and the email from it
+	if s.Identity != nil {
+		s.Identity.Name = storable(s.Identity.Name)
+		s.Identity.Email = storable(s.Identity.Email)
+	}
+
 	if s.Identity != nil && p.checkLogin != nil {
 		if err := p.checkLogin(s.Identity); err != nil {
 			return err
