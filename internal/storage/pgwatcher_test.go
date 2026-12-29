@@ -105,7 +105,8 @@ func TestPgWatcherReplacesTriggerOfOlderVersions(t *testing.T) {
 	s, _ := openPgStorageAt(t, uri)
 	table, err := deviceTable(s.db)
 	require.NoError(t, err)
-	// what pg-events v0.4.x installed
+	// what pg-events v0.4.x installed; its function had no version in the name
+	require.NoError(t, s.db.Exec("CREATE FUNCTION pgevents_notify_event() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'").Error)
 	require.NoError(t, s.db.Exec("DROP TRIGGER IF EXISTS "+table+"_events ON "+table).Error)
 	require.NoError(t, s.db.Exec("CREATE TRIGGER "+table+"_events AFTER INSERT OR UPDATE OR DELETE ON "+table+" FOR EACH ROW EXECUTE PROCEDURE pgevents_notify_event()").Error)
 	require.NoError(t, s.Close())
