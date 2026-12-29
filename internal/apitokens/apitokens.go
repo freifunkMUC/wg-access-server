@@ -219,8 +219,6 @@ func (m *Manager) Authenticate(secret string) (*authsession.Identity, *storage.A
 	return identity, token, nil
 }
 
-// List returns the tokens of one owner, or every token for "". Their expiry
-// is the one that applies, which the cap may have brought forward.
 // StillValid reports whether the token with this id would still be accepted:
 // it exists, has not expired and its owner passes the claims check. It is what
 // a request asks again once it is about to act, because a token is checked
@@ -249,6 +247,8 @@ func (m *Manager) StillValid(id string) error {
 	return nil
 }
 
+// List returns the tokens of one owner, or every token for "". Their expiry
+// is the one that applies, which the cap may have brought forward.
 func (m *Manager) List(owner string) ([]*storage.APIToken, error) {
 	tokens, err := m.storage.ListTokens(owner)
 	if err != nil {
