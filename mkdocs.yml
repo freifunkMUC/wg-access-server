@@ -35,7 +35,7 @@ theme:
 
 markdown_extensions:
   - admonition
-  - codehilite
+  - pymdownx.highlight
   - pymdownx.inlinehilite
   - pymdownx.superfences
   - markdown_include.include:
