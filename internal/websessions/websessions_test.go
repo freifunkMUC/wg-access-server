@@ -2,6 +2,7 @@ package websessions
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -135,6 +136,39 @@ func TestExpiredSessionsDoNotWork(t *testing.T) {
 	}
 	if removed != 1 {
 		t.Errorf("removed %d expired sessions, want 1", removed)
+	}
+}
+
+// Shortening sessionStore.maxAge is how an operator makes changes at the
+// identity provider take effect sooner. It has to reach the sessions that are
+// already there, not only the ones made after the restart.
+func TestAShorterMaxAgeReachesExistingSessions(t *testing.T) {
+	s := storage.NewMemoryStorage()
+	id := signIn(t, New(s, 720*time.Hour), "alice")
+
+	// restarted with a day instead of thirty
+	m := New(s, 24*time.Hour)
+	if _, err := m.Identity(id); err != nil {
+		t.Fatalf("a session younger than the new maxAge was refused: %v", err)
+	}
+	sessions, err := m.List("alice")
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("sessions = %v, %v", sessions, err)
+	}
+	if left := time.Until(sessions[0].ExpiresAt); left > 24*time.Hour {
+		t.Errorf("the list shows %s left, want no more than the new maxAge", left)
+	}
+
+	m.now = func() time.Time { return time.Now().Add(48 * time.Hour) }
+	if _, err := m.Identity(id); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a session older than the new maxAge: %v, want it refused", err)
+	}
+
+	// a longer one does not bring a session back that has run out
+	longer := New(s, 2000*time.Hour)
+	longer.now = func() time.Time { return time.Now().Add(721 * time.Hour) }
+	if _, err := longer.Identity(id); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a session past the expiry it was given: %v, want it refused", err)
 	}
 }
 

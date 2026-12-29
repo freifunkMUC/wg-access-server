@@ -109,7 +109,7 @@ func (m *Manager) Identity(id string) (*authsession.Identity, error) {
 	}
 
 	now := m.now()
-	if session.Expired(now) {
+	if m.effective(session).Expired(now) {
 		return nil, ErrInvalid
 	}
 
@@ -146,7 +146,28 @@ func (m *Manager) End(id string) error {
 
 // List returns the sessions of one user, newest first.
 func (m *Manager) List(owner string) ([]*storage.Session, error) {
-	return m.storage.ListSessions(owner)
+	sessions, err := m.storage.ListSessions(owner)
+	if err != nil {
+		return nil, err
+	}
+	for i, session := range sessions {
+		sessions[i] = m.effective(session)
+	}
+	return sessions, nil
+}
+
+// effective returns the session with the expiry that applies. A session
+// stores the expiry it was given when it was made; a maxAge that was
+// shortened since has to reach it as well, or shortening it would not end
+// anything for up to the old span. A longer maxAge does not extend a session.
+func (m *Manager) effective(session *storage.Session) *storage.Session {
+	copied := *session
+	if m.maxAge > 0 {
+		if limit := session.CreatedAt.Add(m.maxAge); limit.Before(copied.ExpiresAt) {
+			copied.ExpiresAt = limit
+		}
+	}
+	return &copied
 }
 
 // Find returns the session an id from a cookie names, so that a caller can
@@ -159,7 +180,10 @@ func (m *Manager) Find(id string) (*storage.Session, error) {
 	if errors.Is(err, storage.ErrSessionNotFound) {
 		return nil, ErrInvalid
 	}
-	return session, err
+	if err != nil {
+		return nil, err
+	}
+	return m.effective(session), nil
 }
 
 // Delete ends one session of a user. A session of somebody else is reported

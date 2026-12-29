@@ -472,7 +472,8 @@ them sooner, revoke their access in the web UI, and remove them at the provider 
 If a demotion at the identity provider has to take effect within a set time, shorten
 `sessionStore.maxAge` (for example `24h`: users sign in once a day) and set `apiTokenMaxLifetime` to
 match (`24h`). Then neither a session nor a token can outlast the claims of its sign-in by more than
-that. Scripts using a token have to be given a new one that often.
+that. Both apply to what already exists: a session or a token older than the new value stops
+working with the restart. Scripts using a token have to be given a new one that often.
 
 ## API tokens
 
