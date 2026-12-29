@@ -174,6 +174,10 @@ func TestSetDeviceRoutesRefusesWhatWouldHijackTraffic(t *testing.T) {
 		{"a network around the server's", []string{"192.0.0.0/16"}, "this server is in"},
 		{"something that is not a network", []string{"192.168.5.0"}, "CIDR notation"},
 		{"a network another device routes", []string{"172.16.9.0/24"}, "already routed"},
+		// the kernel and the firewall read these as IPv4 networks, which the
+		// checks against the VPN and the server's networks would miss
+		{"the VPN network written as IPv6", []string{"::ffff:10.44.0.0/120"}, "written as IPv6"},
+		{"an IPv4 network written as IPv6", []string{"::ffff:192.168.5.0/120"}, "written as IPv6"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manager, _ := routesManager(t,

@@ -102,6 +102,14 @@ func normalizeRoutes(routes []string) ([]netip.Prefix, error) {
 			return nil, invalid("'%s' is not a network in CIDR notation, like '192.168.5.0/24'.", route)
 		}
 
+		// "::ffff:10.0.0.0/104" is an IPv6 prefix here and an IPv4 network
+		// to the kernel and the firewall, so the checks below would compare
+		// it with the wrong family. The addresses of a device are refused
+		// in this spelling for the same reason.
+		if prefix.Addr().Is4In6() {
+			return nil, invalid("'%s' is an IPv4 network written as IPv6. Write it as IPv4, like '192.168.5.0/24'.", route)
+		}
+
 		// A default route would send everything the clients have - and with
 		// the kernel route, everything this server has - into one device.
 		if prefix.Bits() == 0 {
