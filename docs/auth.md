@@ -486,7 +486,10 @@ a warning in the log naming both providers.
   every `gitlab` provider without a name stored their users with no provider at all, which this
   check cannot tell from "unknown". Their users are recorded under the default at their next
   sign-in, and their sessions and API tokens keep working as long as only one provider is without a
-  name. Write the default into the configuration as its `name`, so that it stays.
+  name. Write the default into the configuration as its `name`, so that it stays - exactly the
+  default: under it the sessions and API tokens from before keep working, as long as it is the only
+  provider that has no name or its default as name. Under any other name they are refused, and the
+  API tokens have to be made again.
 
 ### How long access outlasts a removal
 

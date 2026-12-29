@@ -76,3 +76,34 @@ func TestClaimsMiddlewareKnowsTheFormerlyUnnamedProvider(t *testing.T) {
 	}
 	expectNotAuthorized(t, ClaimsMiddleware(appConfig(two), nil)(&authsession.Identity{Provider: "", Subject: "alice"}))
 }
+
+// The start-up warning asks for the default name to be written into the
+// configuration. Doing that used to end what it was meant to keep: the
+// provider no longer counted as the one "" stood for, so the sessions from
+// v1.6.0 were refused and its API tokens stopped working for good.
+func TestClaimsMiddlewareKnowsTheProviderNamedLikeItsDefault(t *testing.T) {
+	old := func() *authsession.Identity { return &authsession.Identity{Provider: "", Subject: "alice"} }
+
+	tests := map[string]authconfig.AuthConfig{
+		"auth.oidc": {
+			ProviderConfig: authconfig.ProviderConfig{OIDC: &authconfig.OIDCConfig{Name: authconfig.DefaultOIDCName}},
+		},
+		"auth.gitlab": {
+			ProviderConfig: authconfig.ProviderConfig{Gitlab: &authconfig.GitlabConfig{Name: authconfig.DefaultGitlabName}},
+		},
+		"auth.multiple.*.gitlab": {
+			Multiple: map[string]*authconfig.ProviderConfig{"code": {Gitlab: &authconfig.GitlabConfig{Name: "code"}}},
+		},
+	}
+	for name, auth := range tests {
+		t.Run(name, func(t *testing.T) {
+			if err := ClaimsMiddleware(appConfig(auth), nil)(old()); err != nil {
+				t.Errorf("an identity from before the provider had a name was refused: %v", err)
+			}
+		})
+	}
+
+	// any other name is a rename, and those identities belong to nobody here
+	renamed := authconfig.AuthConfig{ProviderConfig: authconfig.ProviderConfig{OIDC: &authconfig.OIDCConfig{Name: "Company"}}}
+	expectNotAuthorized(t, ClaimsMiddleware(appConfig(renamed), nil)(old()))
+}

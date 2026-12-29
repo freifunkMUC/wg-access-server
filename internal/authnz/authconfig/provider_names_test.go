@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	logtest "github.com/sirupsen/logrus/hooks/test"
 )
 
 // Identities are told apart by the name of their provider, so an identity
@@ -143,6 +145,13 @@ func TestFormerlyUnnamedProvider(t *testing.T) {
 		"oidc under a key":     {config: AuthConfig{Multiple: map[string]*ProviderConfig{"corp": {OIDC: &OIDCConfig{}}}}},
 		"two cannot be told":   {config: AuthConfig{ProviderConfig: ProviderConfig{OIDC: &OIDCConfig{}, Gitlab: &GitlabConfig{}}}},
 		"github has a default": {config: AuthConfig{ProviderConfig: ProviderConfig{Github: &GithubConfig{}}}},
+		// the default written out, as the start-up warning asks for
+		"auth.oidc named OIDC":       {config: AuthConfig{ProviderConfig: ProviderConfig{OIDC: &OIDCConfig{Name: DefaultOIDCName}}}, want: DefaultOIDCName},
+		"auth.gitlab named GitLab":   {config: AuthConfig{ProviderConfig: ProviderConfig{Gitlab: &GitlabConfig{Name: DefaultGitlabName}}}, want: DefaultGitlabName},
+		"gitlab named like its key":  {config: AuthConfig{Multiple: map[string]*ProviderConfig{"code": {Gitlab: &GitlabConfig{Name: "code"}}}}, want: "code"},
+		"named beside a named other": {config: AuthConfig{ProviderConfig: ProviderConfig{OIDC: &OIDCConfig{Name: DefaultOIDCName}, Gitlab: &GitlabConfig{Name: "Code"}}}, want: DefaultOIDCName},
+		"one named, one not":         {config: AuthConfig{ProviderConfig: ProviderConfig{OIDC: &OIDCConfig{Name: DefaultOIDCName}, Gitlab: &GitlabConfig{}}}},
+		"another case is a new name": {config: AuthConfig{ProviderConfig: ProviderConfig{OIDC: &OIDCConfig{Name: "oidc"}}}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -175,5 +184,37 @@ func TestProvidersUnderMultipleKeepTheirOrder(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Fatalf("providers in the order %v, want %v", got, want)
 		}
+	}
+}
+
+// The warning about a provider without a name asks for the default to be
+// written into the configuration. Once that is done it has nothing to say.
+func TestTheWarningAboutAMissingNameEndsWhenItIsFollowed(t *testing.T) {
+	hook := logtest.NewGlobal()
+	defer hook.Reset()
+	warned := func() bool {
+		for _, entry := range hook.AllEntries() {
+			if strings.Contains(entry.Message, "has no 'name'") {
+				return true
+			}
+		}
+		return false
+	}
+
+	unnamed := AuthConfig{ProviderConfig: ProviderConfig{OIDC: &OIDCConfig{}}}
+	if err := unnamed.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !warned() {
+		t.Error("no warning for a provider without a name")
+	}
+
+	hook.Reset()
+	named := AuthConfig{ProviderConfig: ProviderConfig{OIDC: &OIDCConfig{Name: DefaultOIDCName}}}
+	if err := named.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if warned() {
+		t.Error("the warning is still given after the name was set as it asks")
 	}
 }
