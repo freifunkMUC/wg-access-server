@@ -99,7 +99,7 @@ golangci-lint run                         # CI uses golangci-lint v2.16
 typos                                     # uses .typos.toml
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 cd website && npm ci && npm run lint && npm test && npm run build
-mkdocs build --strict                     # for changes under docs/, with requirements-docs.txt
+zensical build --strict                   # for changes under docs/, with requirements-docs.txt
 ```
 
 A change must not add lint warnings or Typos findings. Typos also reads identifiers; a short name
