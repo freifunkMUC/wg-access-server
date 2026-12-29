@@ -1,8 +1,8 @@
-# only for `deploy.sh migrate`, which builds release tags that still use it
-markdown-include~=0.8.1
-mkdocs~=1.6.1
-mkdocs-material~=9.8.2
-mkdocs-redirects~=1.2.3
+zensical~=0.1.8
+# Zensical's fork of mike, for the versions on gh-pages; not on PyPI, and
+# Dependabot does not update it. Tag 2.2.0+zensical-0.1.2.
+mike @ git+https://github.com/squidfunk/mike.git@c6935e99fd13a3a4e752393febf08f69940e337c
 pygments~=2.21.0
 pymdown-extensions~=13.1
-mike~=2.2.0
+# only for `deploy.sh migrate`, which builds release tags that still use it
+markdown-include~=0.8.1

@@ -85,4 +85,4 @@ jobs: # Docs: <https://git.io/JvxXE>
         run: |
           python3 -m venv .venv
           .venv/bin/pip install --quiet -r requirements-docs.txt
-          .venv/bin/mkdocs build --strict
+          .venv/bin/zensical build --strict --clean
