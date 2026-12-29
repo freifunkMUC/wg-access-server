@@ -161,6 +161,34 @@ describe('AllDevices deletion', () => {
     expect(toastMock).not.toHaveBeenCalled();
   });
 
+  // the question used to speak of "all devices" only, and an admin who had
+  // revoked somebody's access let them back in by deleting them
+  it('says what deleting a user removes, and that a revocation goes with it', async () => {
+    listUsers.mockResolvedValue({
+      items: [
+        { name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: true },
+        { name: 'bob', displayName: 'Bob Roe', policies: [], twoFactor: false, accessRevoked: false },
+      ],
+    });
+    listAllDevices.mockResolvedValue({ items: [] });
+    deleteUser.mockResolvedValue({});
+
+    render(<AllDevices />);
+    await clickDeleteInRowWith('Alice Doe');
+    await waitFor(() => expect(confirmMock).toHaveBeenCalled());
+    const revoked = String(confirmMock.mock.calls[0][0]);
+    expect(revoked).toMatch(/devices are deleted/);
+    expect(revoked).toMatch(/passkeys/);
+    expect(revoked).toMatch(/can sign in again/);
+
+    confirmMock.mockClear();
+    await clickDeleteInRowWith('Bob Roe');
+    await waitFor(() => expect(confirmMock).toHaveBeenCalled());
+    const ordinary = String(confirmMock.mock.calls[0][0]);
+    expect(ordinary).toMatch(/passkeys/);
+    expect(ordinary).not.toMatch(/can sign in again/);
+  });
+
   it('tells the admin and keeps the user row when the user delete fails', async () => {
     listUsers.mockResolvedValue({
       items: [{ name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: false }],

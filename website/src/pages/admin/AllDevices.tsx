@@ -148,8 +148,20 @@ export const AllDevices = observer(function AllDevices() {
   }, [deviceQuery, deviceState]);
   React.useEffect(() => setUserPage(0), [userQuery]);
 
+  // Deleting a user is more than their devices: the server forgets them, and
+  // with that a revocation. The question says so - an admin tidying up
+  // somebody they revoked would otherwise let them back in.
   const deleteUser = async (user: User.AsObject) => {
-    if (await confirm('Are you sure you want to delete all devices from ' + user.name + '?')) {
+    const whom = user.displayName || user.name;
+    const question =
+      `Delete ${whom}? Their devices are deleted, they are signed out everywhere and their API tokens are revoked. ` +
+      'The server also forgets what it keeps about them: a password they set themselves, their authenticator app ' +
+      'and their passkeys.' +
+      (user.accessRevoked
+        ? ` The revocation of their access is forgotten with it: ${whom} can sign in again for as long as the ` +
+          'configuration or the identity provider lets them. To keep them out, leave them here.'
+        : '');
+    if (await confirm(question)) {
       try {
         await grpc.users.deleteUser({
           name: user.name,
