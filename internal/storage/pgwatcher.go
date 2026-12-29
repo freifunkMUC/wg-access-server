@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -28,6 +27,8 @@ const setupTimeout = 30 * time.Second
 
 type PgWatcher struct {
 	*pgevents.Listener
+	// tables are the ones whose events mean that devices have to be read again
+	tables map[string]bool
 }
 
 func NewPgWatcher(db *sql.DB, connectionString string, table string, usersTable string) (*PgWatcher, error) {
@@ -43,8 +44,8 @@ func NewPgWatcher(db *sql.DB, connectionString string, table string, usersTable 
 		return nil, fmt.Errorf("failed to open pg listener: %w", err)
 	}
 
-	// Only inserts and deletes are acted on through pg-events (see OnAdd).
-	// Without UPDATE in its trigger, the metadata sync - one UPDATE per
+	// Inserts and deletes are reported through pg-events. Without UPDATE in
+	// its trigger, the metadata sync - one UPDATE per
 	// active device every 30s on every replica - no longer broadcasts each
 	// row to all replicas.
 	//
@@ -76,6 +77,7 @@ func NewPgWatcher(db *sql.DB, connectionString string, table string, usersTable 
 
 	return &PgWatcher{
 		Listener: listener,
+		tables:   map[string]bool{table: true, usersTable: true},
 	}, nil
 }
 
@@ -109,65 +111,36 @@ func attachUpdateTrigger(db *sql.DB, table string) error {
 	return nil
 }
 
-// OnAdd, OnUpdate and OnDelete report a device only when an event carries one,
-// which the triggers this version installs never ask for. They are still here
-// for the moment after an upgrade in which an older version's trigger is still
-// on the table: its events carry the row, and dropping them would leave a
-// device without a peer until the next resynchronization.
-func (w *PgWatcher) OnAdd(cb Callback) {
-	w.OnEvent(func(event *pgevents.TableEvent) {
-		// Only an insert is an "add": a new device. A device whose key
-		// changed is an update, and the peer of the key it had is taken away
-		// by the synchronization that follows - which is the one place that
-		// knows a peer no device claims any more.
-		if event.Action == "INSERT" && !event.Truncated {
-			w.emit(cb, event)
-		}
-	})
-}
+// OnAdd, OnUpdate and OnDelete never report anything on Postgres. A
+// notification is a hint that something changed, not a statement of what:
+// whoever may connect to the database can send one on the channel, with any
+// row they like, and table privileges do not apply to it. A device taken from
+// a notification would be a WireGuard peer the database never stored. Every
+// change is acted on by reading the devices from the database instead, see
+// OnReconnect.
+func (w *PgWatcher) OnAdd(cb Callback) {}
 
-func (w *PgWatcher) OnUpdate(cb Callback) {
-	w.OnEvent(func(event *pgevents.TableEvent) {
-		// only the update trigger reports updates, see attachUpdateTrigger
-		if event.Action == "UPDATE" && !event.Truncated {
-			w.emit(cb, event)
-		}
-	})
-}
+func (w *PgWatcher) OnUpdate(cb Callback) {}
 
-func (w *PgWatcher) OnDelete(cb Callback) {
-	w.OnEvent(func(event *pgevents.TableEvent) {
-		if event.Action == "DELETE" && !event.Truncated {
-			w.emit(cb, event)
-		}
-	})
-}
+func (w *PgWatcher) OnDelete(cb Callback) {}
 
+// OnReconnect registers what reads everything again: after a reconnect that
+// may have missed events, and for every event about the devices or the users.
+// What an event says beyond naming its table is not looked at, and neither is
+// a row it may carry - the triggers this version installs send none, and one
+// that arrives anyway came from an older version's trigger or from somebody
+// else. The callbacks are coalesced by whoever registers them, so a burst of
+// events costs a few readings, not one per event.
 func (w *PgWatcher) OnReconnect(cb func()) {
 	w.Listener.OnReconnect(cb)
 
-	// Every event arrives without its row - that is what the triggers ask for,
-	// see NewPgWatcher - so there is nothing to add or remove directly.
-	// Resynchronize instead, as after a reconnect that may have missed events:
-	// the devices are read from the database, where privileges apply.
-	//
-	// A row too large for a notification (8000 bytes) arrives the same way, so
-	// this covers that too.
 	w.OnEvent(func(event *pgevents.TableEvent) {
-		if event.Truncated {
-			logrus.Debugf("a %s on %s was reported without its row; resynchronizing devices", event.Action, event.Table)
-			cb()
+		if !w.tables[event.Table] {
+			return
 		}
+		logrus.Debugf("a %s on %s was reported; resynchronizing devices", event.Action, event.Table)
+		cb()
 	})
-}
-
-func (w *PgWatcher) emit(cb Callback, event *pgevents.TableEvent) {
-	device := &Device{}
-	if err := json.Unmarshal([]byte(event.Data), device); err != nil {
-		logrus.Error(fmt.Errorf("failed to unmarshal postgres event data into device struct: %w", err))
-	} else {
-		cb(device)
-	}
 }
 
 func (w *PgWatcher) EmitAdd(device *Device) {
