@@ -378,7 +378,7 @@ func RelyingPartyFromHost(configured string, httpsOnly bool) func(*http.Request)
 		}
 
 		scheme := "https"
-		if !httpsOnly && r != nil && r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" {
+		if !httpsOnly && r != nil && r.TLS == nil && forwardedProto(r) != "https" {
 			scheme = "http"
 		}
 
@@ -388,17 +388,26 @@ func RelyingPartyFromHost(configured string, httpsOnly bool) func(*http.Request)
 }
 
 // hostWithPort keeps the port the browser used, which the origin needs and
-// the configured host often lacks.
+// the configured host often lacks. Only the port of that same host: a proxy
+// that does not pass the Host header on sends its own name for this server,
+// and the port in it is not one the browser ever saw.
 func hostWithPort(configured string, r *http.Request) string {
 	if _, _, err := net.SplitHostPort(configured); err == nil {
 		return configured
 	}
 	if r != nil {
-		if _, port, err := net.SplitHostPort(r.Host); err == nil && port != "" {
+		if name, port, err := net.SplitHostPort(r.Host); err == nil && port != "" && strings.EqualFold(name, configured) {
 			return net.JoinHostPort(configured, port)
 		}
 	}
 	return configured
+}
+
+// forwardedProto is the scheme the browser used according to the proxies in
+// front: the first entry, as several proxies in a row each add theirs.
+func forwardedProto(r *http.Request) string {
+	first, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	return strings.ToLower(strings.TrimSpace(first))
 }
 
 // passkeyUser is what the WebAuthn library asks about a person.

@@ -303,6 +303,10 @@ a passkey registered under one name is not offered under another, so whoever reg
 second name - or through a proxy that passes a different `Host` on - ends up with a credential the
 sign-in page will not ask for.
 
+The port of the site is taken from the request when `externalHost` has none, but only from a request
+for that same host. If the web UI is reached on another port than 443 through a proxy that does not
+pass the `Host` header on, write the port into `externalHost` (`vpn.example.com:8443`).
+
 ## Two-factor authentication
 
 Somebody signing in with `simple` auth can ask for a code from an authenticator app on top of their

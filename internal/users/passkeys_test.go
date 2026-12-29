@@ -282,12 +282,28 @@ func TestRelyingPartyFromHost(t *testing.T) {
 		httpsOnly  bool
 		host       string
 		tls        bool
-		wantID     string
-		wantOrigin string
+		// forwardedProto is the X-Forwarded-Proto header, if any
+		forwardedProto string
+		wantID         string
+		wantOrigin     string
 	}{
 		{
-			name: "configured host, https", configured: "vpn.example.com", httpsOnly: true,
-			host: "10.0.0.1:8443", wantID: "vpn.example.com", wantOrigin: "https://vpn.example.com:8443",
+			name: "configured host, the port the browser used", configured: "vpn.example.com", httpsOnly: true,
+			host: "VPN.example.com:8443", wantID: "vpn.example.com", wantOrigin: "https://vpn.example.com:8443",
+		},
+		{
+			// a proxy that sends its own name for this server: that port is
+			// the one of the listener, the browser is on the default one
+			name: "the port of another host is not the browser's", configured: "vpn.example.com", httpsOnly: true,
+			host: "127.0.0.1:8000", wantID: "vpn.example.com", wantOrigin: "https://vpn.example.com",
+		},
+		{
+			name: "two proxies each name the scheme", configured: "vpn.example.com", httpsOnly: false,
+			host: "vpn.example.com", forwardedProto: "https, https", wantID: "vpn.example.com", wantOrigin: "https://vpn.example.com",
+		},
+		{
+			name: "one proxy names it", configured: "vpn.example.com", httpsOnly: false,
+			host: "vpn.example.com", forwardedProto: "https", wantID: "vpn.example.com", wantOrigin: "https://vpn.example.com",
 		},
 		{
 			name: "no configured host falls back to the request", configured: "", httpsOnly: true,
@@ -310,6 +326,9 @@ func TestRelyingPartyFromHost(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			r.Host = tc.host
 			r.TLS = nil
+			if tc.forwardedProto != "" {
+				r.Header.Set("X-Forwarded-Proto", tc.forwardedProto)
+			}
 			if tc.tls {
 				r.TLS = &tls.ConnectionState{}
 			}
