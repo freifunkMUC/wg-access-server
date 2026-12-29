@@ -247,7 +247,8 @@ Somebody signed in that way can now set their own instead, under *Account settin
   cannot be tried against the whole table. The configured entries are whatever an admin wrote -
   `htpasswd` also writes unsalted SHA-1 (`{SHA}`), which is why `htpasswd -nB` (bcrypt) is the one
   to use there.
-- A password set here has to be at least 10 characters. The configured entries are not held to that:
+- A password set here has to be at least 10 characters and at most 72 bytes, which is all bcrypt
+  takes. The configured entries are not held to that:
   those are an admin's business, and refusing them at sign-in would lock people out.
 - **Five wrong passwords** - here, when turning the second factor off or when replacing the recovery
   codes - stop the password from being checked for 15 minutes after the last wrong one. A stolen
