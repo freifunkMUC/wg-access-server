@@ -9,7 +9,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import { grpc } from '../Api';
 import { toast } from './Toast';
 import { confirm } from './Present';
-import { errorMessage } from '../Util';
+import { errorMessage, toJson } from '../Util';
 import { ExportedDevice, parseExportedAddresses } from './ImportDevices';
 
 export function ImportExportDelete({ onRefresh }: { onRefresh: () => void }) {
@@ -17,7 +17,7 @@ export function ImportExportDelete({ onRefresh }: { onRefresh: () => void }) {
     try {
       const response = await grpc.devices.listDevices({});
       const devices = response.items;
-      const jsonStr = JSON.stringify(devices, null, 2);
+      const jsonStr = toJson(devices);
       const blob = new Blob([jsonStr], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -118,7 +118,7 @@ export function ImportExportDelete({ onRefresh }: { onRefresh: () => void }) {
 
       onRefresh();
     } catch (error) {
-      toast({ text: 'Failed to import devices: ' + (error as Error).message, intent: 'error' });
+      toast({ text: 'Failed to import devices: ' + errorMessage(error), intent: 'error' });
     }
   };
 
@@ -137,7 +137,7 @@ export function ImportExportDelete({ onRefresh }: { onRefresh: () => void }) {
         toast({ text: 'All devices deleted successfully', intent: 'success' });
         onRefresh();
       } catch (error) {
-        toast({ text: 'Failed to delete devices: ' + (error as Error).message, intent: 'error' });
+        toast({ text: 'Failed to delete devices: ' + errorMessage(error), intent: 'error' });
       }
     }
   };

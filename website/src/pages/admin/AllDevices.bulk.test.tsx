@@ -33,8 +33,8 @@ vi.mock('../../Api', () => ({
       setDeviceRoutes: vi.fn(),
     },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 vi.mock('../../components/Present', () => ({ confirm: vi.fn(), present: vi.fn() }));
@@ -49,13 +49,13 @@ import { User } from '../../sdk/users_pb';
 import { AllDevices, deviceKey, runAll } from './AllDevices';
 
 const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
-const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
-const setDeviceAccess = vi.mocked(grpc.devices.setDeviceAccess);
-const deleteDevice = vi.mocked(grpc.devices.deleteDevice);
+const listAllDevices = vi.mocked(grpc.devices.listAllDevices, { partial: true });
+const setDeviceAccess = vi.mocked(grpc.devices.setDeviceAccess, { partial: true });
+const deleteDevice = vi.mocked(grpc.devices.deleteDevice, { partial: true });
 const asked = vi.mocked(confirm);
 const toasted = vi.mocked(toast);
 
-function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
+function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
     name: 'device',
     owner: 'alice',
@@ -67,12 +67,12 @@ function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
     address: '10.44.0.2/32',
     endpoint: '',
     connected: false,
-    receiveBytes: 0,
-    transmitBytes: 0,
+    receiveBytes: 0n,
+    transmitBytes: 0n,
     disabled: false,
     routes: [],
     ...overrides,
-  } as Device.AsObject;
+  } as Device;
 }
 
 describe('deviceKey', () => {
@@ -167,10 +167,10 @@ describe('acting on several devices at once', () => {
 
     await waitFor(() => expect(setDeviceAccess).toHaveBeenCalledTimes(2));
     expect(setDeviceAccess).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'alice-laptop', owner: { value: 'alice' }, disabled: { value: true } }),
+      expect.objectContaining({ name: 'alice-laptop', owner: 'alice', disabled: true }),
     );
     expect(setDeviceAccess).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'carol-tablet', owner: { value: 'carol' }, disabled: { value: true } }),
+      expect.objectContaining({ name: 'carol-tablet', owner: 'carol', disabled: true }),
     );
     // the one that was not ticked is left alone
     expect(setDeviceAccess).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'bob-phone' }));
@@ -189,7 +189,7 @@ describe('acting on several devices at once', () => {
 
     await waitFor(() =>
       expect(setDeviceAccess).toHaveBeenCalledWith(
-        expect.objectContaining({ name: 'bob-phone', disabled: { value: false } }),
+        expect.objectContaining({ name: 'bob-phone', disabled: false }),
       ),
     );
     expect(toasted).toHaveBeenCalledWith(expect.objectContaining({ text: '1 device unblocked' }));
@@ -226,7 +226,7 @@ describe('acting on several devices at once', () => {
     select('alice-laptop');
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }));
 
-    await waitFor(() => expect(deleteDevice).toHaveBeenCalledWith({ name: 'alice-laptop', owner: { value: 'alice' } }));
+    await waitFor(() => expect(deleteDevice).toHaveBeenCalledWith({ name: 'alice-laptop', owner: 'alice' }));
     expect(asked.mock.calls[0][0]).toMatch(/cannot be undone/);
   });
 

@@ -27,8 +27,8 @@ vi.mock('../../Api', () => ({
     users: { listUsers: vi.fn(), deleteUser: vi.fn() },
     devices: { listAllDevices: vi.fn(), listDevices: vi.fn(), addDevice: vi.fn(), deleteDevice: vi.fn() },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 import { grpc } from '../../Api';
@@ -38,9 +38,9 @@ import { Device } from '../../sdk/devices_pb';
 import { UserSchema } from '../../sdk/users_pb';
 
 const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
-const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
+const listAllDevices = vi.mocked(grpc.devices.listAllDevices, { partial: true });
 
-function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
+function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
     name: 'test-device',
     owner: 'alice',
@@ -52,13 +52,13 @@ function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
     address: '10.44.0.2/32',
     endpoint: '203.0.113.1:51820',
     connected: true,
-    receiveBytes: 1024,
-    transmitBytes: 2048,
+    receiveBytes: 1024n,
+    transmitBytes: 2048n,
     createdAt: undefined,
     updatedAt: undefined,
     lastHandshakeTime: undefined,
     ...overrides,
-  } as Device.AsObject;
+  } as Device;
 }
 
 describe('AllDevices initial load', () => {

@@ -7,7 +7,7 @@ vi.mock('../Api', () => ({ grpc: {} }));
 describe('sortByName', () => {
   it('sorts alphabetically, not by character code', () => {
     const devices = ['Tablet', 'iPhone', 'Home PC', 'laptop 10', 'laptop 2'].map(
-      (name) => ({ name }) as Device.AsObject,
+      (name) => ({ name }) as Device,
     );
     expect(sortByName(devices).map((d) => d.name)).toEqual(['Home PC', 'iPhone', 'laptop 2', 'laptop 10', 'Tablet']);
   });

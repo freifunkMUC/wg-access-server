@@ -27,8 +27,8 @@ vi.mock('../../Api', () => ({
     users: { listUsers: vi.fn(), deleteUser: vi.fn() },
     devices: { listAllDevices: vi.fn(), listDevices: vi.fn(), addDevice: vi.fn(), deleteDevice: vi.fn() },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 vi.mock('../../components/Present', () => ({
@@ -48,12 +48,12 @@ import { AllDevices } from './AllDevices';
 
 const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
 const deleteUser = vi.mocked(grpc.users.deleteUser, { partial: true });
-const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
-const deleteDevice = vi.mocked(grpc.devices.deleteDevice);
+const listAllDevices = vi.mocked(grpc.devices.listAllDevices, { partial: true });
+const deleteDevice = vi.mocked(grpc.devices.deleteDevice, { partial: true });
 const confirmMock = vi.mocked(confirm);
 const toastMock = vi.mocked(toast);
 
-function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
+function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
     name: 'test-device',
     owner: 'alice',
@@ -65,10 +65,10 @@ function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
     address: '10.44.0.2/32',
     endpoint: '203.0.113.1:51820',
     connected: false,
-    receiveBytes: 1024,
-    transmitBytes: 2048,
+    receiveBytes: 1024n,
+    transmitBytes: 2048n,
     ...overrides,
-  } as Device.AsObject;
+  } as Device;
 }
 
 const deviceA = makeDevice({ name: 'device-a' });
@@ -105,7 +105,7 @@ describe('AllDevices deletion', () => {
     await clickDeleteInRowWith('device-a');
 
     await waitFor(() => {
-      expect(deleteDevice).toHaveBeenCalledWith({ name: 'device-a', owner: { value: 'alice' } });
+      expect(deleteDevice).toHaveBeenCalledWith({ name: 'device-a', owner: 'alice' });
     });
     await waitFor(() => {
       expect(screen.queryByText('device-a')).toBeNull();

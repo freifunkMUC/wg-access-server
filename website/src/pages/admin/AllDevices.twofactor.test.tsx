@@ -32,8 +32,8 @@ vi.mock('../../Api', () => ({
       setDeviceRoutes: vi.fn(),
     },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 vi.mock('../../components/Present', () => ({ confirm: vi.fn(), present: vi.fn() }));
@@ -47,7 +47,7 @@ import { UserSchema } from '../../sdk/users_pb';
 import { AllDevices } from './AllDevices';
 
 const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
-const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
+const listAllDevices = vi.mocked(grpc.devices.listAllDevices, { partial: true });
 const resetTwoFactor = vi.mocked(grpc.users.resetTwoFactor, { partial: true });
 const asked = vi.mocked(confirm);
 const toasted = vi.mocked(toast);

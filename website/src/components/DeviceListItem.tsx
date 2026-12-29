@@ -28,7 +28,7 @@ import { clientConfig } from './AddDevice';
 import { GetConnected } from './GetConnected';
 
 interface Props {
-  device: Device.AsObject;
+  device: Device;
   // called whenever the device changed, so the list can reload
   onChange: () => void;
 }

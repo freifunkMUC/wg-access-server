@@ -30,10 +30,10 @@ vi.mock('./GetConnected', () => ({
   GetConnected: ({ configFile }: { configFile: string }) => <pre data-testid="config">{configFile}</pre>,
 }));
 
-const rotate = vi.mocked(grpc.devices.rotateDeviceKey);
+const rotate = vi.mocked(grpc.devices.rotateDeviceKey, { partial: true });
 const toasted = vi.mocked(toast);
 
-function testDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
+function testDevice(overrides: Partial<Device> = {}): Device {
   return {
     name: 'laptop',
     owner: 'alice',
@@ -41,14 +41,14 @@ function testDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
     presharedKey: '',
     address: '10.44.0.2/32',
     connected: false,
-    receiveBytes: 0,
-    transmitBytes: 0,
+    receiveBytes: 0n,
+    transmitBytes: 0n,
     endpoint: '',
     ownerName: 'Alice',
     ownerEmail: '',
     ownerProvider: 'simple',
     ...overrides,
-  } as Device.AsObject;
+  } as Device;
 }
 
 async function confirmDialog() {

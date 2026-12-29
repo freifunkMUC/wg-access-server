@@ -2,12 +2,6 @@
 version: v2
 inputs:
   - directory: ../proto
-    paths:
-      - ../proto/buildinfo.proto
-      - ../proto/server.proto
-      - ../proto/sessions.proto
-      - ../proto/users.proto
-      - ../proto/tokens.proto
 plugins:
   - local: protoc-gen-es
     out: src/sdk

@@ -33,8 +33,8 @@ vi.mock('../../Api', () => ({
       setDeviceAccess: vi.fn(),
     },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 vi.mock('../../components/Present', () => ({
@@ -44,7 +44,7 @@ vi.mock('../../components/Present', () => ({
 
 vi.mock('../../components/Toast', () => ({ toast: vi.fn() }));
 
-import { grpc } from '../../Api';
+import { dateToTimestamp, grpc } from '../../Api';
 import { AppState } from '../../AppState';
 import { confirm } from '../../components/Present';
 import { toast } from '../../components/Toast';
@@ -53,12 +53,12 @@ import { UserSchema } from '../../sdk/users_pb';
 import { AllDevices, endOfDay, isoDay } from './AllDevices';
 
 const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
-const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
-const setDeviceAccess = vi.mocked(grpc.devices.setDeviceAccess);
+const listAllDevices = vi.mocked(grpc.devices.listAllDevices, { partial: true });
+const setDeviceAccess = vi.mocked(grpc.devices.setDeviceAccess, { partial: true });
 const toastMock = vi.mocked(toast);
 const asked = vi.mocked(confirm);
 
-function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
+function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
     name: 'test-device',
     owner: 'alice',
@@ -70,11 +70,11 @@ function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
     address: '10.44.0.2/32',
     endpoint: '203.0.113.1:51820',
     connected: false,
-    receiveBytes: 1024,
-    transmitBytes: 2048,
+    receiveBytes: 1024n,
+    transmitBytes: 2048n,
     disabled: false,
     ...overrides,
-  } as Device.AsObject;
+  } as Device;
 }
 
 function clickInRowWith(text: string, button: string) {
@@ -110,9 +110,9 @@ describe('AllDevices access', () => {
     await waitFor(() => {
       expect(setDeviceAccess).toHaveBeenCalledWith({
         name: 'device-a',
-        owner: { value: 'alice' },
+        owner: 'alice',
         clearExpiresAt: false,
-        disabled: { value: true },
+        disabled: true,
       });
     });
   });
@@ -154,9 +154,9 @@ describe('AllDevices access', () => {
     await waitFor(() => {
       expect(setDeviceAccess).toHaveBeenCalledWith({
         name: 'device-a',
-        owner: { value: 'alice' },
+        owner: 'alice',
         clearExpiresAt: false,
-        disabled: { value: false },
+        disabled: false,
       });
     });
   });
@@ -180,14 +180,14 @@ describe('AllDevices access', () => {
     const request = setDeviceAccess.mock.calls[0][0];
     expect(request.name).toBe('device-a');
     expect(request.clearExpiresAt).toBe(false);
-    expect(request.expiresAt?.seconds).toBe(Math.round(endOfDay(isoDay(tomorrow))!.getTime() / 1000));
+    expect(request.expiresAt?.seconds).toBe(BigInt(Math.round(endOfDay(isoDay(tomorrow))!.getTime() / 1000)));
   });
 
   it('removes an expiry date that is set', async () => {
     const inTwoDays = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
     const device = makeDevice({
       name: 'device-a',
-      expiresAt: { seconds: Math.round(inTwoDays.getTime() / 1000), nanos: 0 },
+      expiresAt: dateToTimestamp(inTwoDays),
     });
     listAllDevices.mockResolvedValue({ items: [device] });
     setDeviceAccess.mockResolvedValue(makeDevice({ name: 'device-a' }));
@@ -202,7 +202,7 @@ describe('AllDevices access', () => {
     await waitFor(() => {
       expect(setDeviceAccess).toHaveBeenCalledWith({
         name: 'device-a',
-        owner: { value: 'alice' },
+        owner: 'alice',
         clearExpiresAt: true,
       });
     });

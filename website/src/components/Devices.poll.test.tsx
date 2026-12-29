@@ -36,7 +36,7 @@ import { grpc } from '../Api';
 import { AppState } from '../AppState';
 import { Devices } from './Devices';
 
-const listDevices = vi.mocked(grpc.devices.listDevices);
+const listDevices = vi.mocked(grpc.devices.listDevices, { partial: true });
 const phone = { name: 'phone' } as Awaited<ReturnType<typeof grpc.devices.listDevices>>['items'][number];
 
 // lets the refresh that is due after `seconds` run

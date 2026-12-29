@@ -34,8 +34,8 @@ vi.mock('../../Api', () => ({
       setDeviceRoutes: vi.fn(),
     },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 vi.mock('../../components/Present', () => ({ confirm: vi.fn(), present: vi.fn() }));
@@ -45,13 +45,13 @@ import { grpc } from '../../Api';
 import { AppState } from '../../AppState';
 import { confirm } from '../../components/Present';
 import { toast } from '../../components/Toast';
-import { Device } from '../../sdk/devices_pb';
+import { DeviceSchema } from '../../sdk/devices_pb';
 import { User, UserSchema } from '../../sdk/users_pb';
 import { InfoRes } from '../../sdk/server_pb';
 import { AllDevices, count } from './AllDevices';
 
 const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
-const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
+const listAllDevices = vi.mocked(grpc.devices.listAllDevices, { partial: true });
 const revokeAccess = vi.mocked(grpc.users.revokeAccess, { partial: true });
 const deleteUser = vi.mocked(grpc.users.deleteUser, { partial: true });
 const asked = vi.mocked(confirm);
@@ -63,7 +63,7 @@ const alice = {
   policies: ['staff'],
 } as User;
 
-const device = {
+const device = create(DeviceSchema, {
   name: 'laptop',
   owner: 'alice',
   ownerName: 'Alice Example',
@@ -74,11 +74,11 @@ const device = {
   address: '10.44.0.2/32',
   endpoint: '',
   connected: false,
-  receiveBytes: 0,
-  transmitBytes: 0,
+  receiveBytes: 0n,
+  transmitBytes: 0n,
   disabled: false,
   routes: [],
-} as Device.AsObject;
+});
 
 function userRow() {
   const rows = screen.getAllByRole('row');
@@ -101,7 +101,9 @@ describe('revoking somebody"s access', () => {
   beforeEach(() => {
     AppState.clearLoadingError();
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    AppState.setInfo({ isAdmin: true, subject: 'admin' } as InfoRes);
+    // the server info at the end of the page holds an int64, a bigint
+    const inactiveDeviceGracePeriod = { seconds: 31536000n, nanos: 0 };
+    AppState.setInfo({ isAdmin: true, subject: 'admin', inactiveDeviceGracePeriod } as InfoRes);
     listUsers.mockResolvedValue({ items: [alice] });
     listAllDevices.mockResolvedValue({ items: [device] });
     revokeAccess.mockResolvedValue({ devicesBlocked: 2, tokensDeleted: 1, sessionsEnded: 3 });

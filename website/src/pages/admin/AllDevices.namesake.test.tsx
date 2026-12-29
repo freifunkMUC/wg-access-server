@@ -33,8 +33,8 @@ vi.mock('../../Api', () => ({
       setDeviceRoutes: vi.fn(),
     },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
-  dateToTimestamp: (d: Date) => ({ seconds: Math.round(d.getTime() / 1000), nanos: 0 }),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
+  dateToTimestamp: (d: Date) => ({ seconds: BigInt(Math.round(d.getTime() / 1000)), nanos: 0 }),
 }));
 
 vi.mock('../../components/Present', () => ({ confirm: vi.fn(), present: vi.fn() }));
@@ -50,7 +50,7 @@ import { AllDevices, whoIs } from './AllDevices';
 const listUsers = vi.mocked(grpc.users.listUsers);
 const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
 
-function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
+function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
     name: 'device',
     owner: 'alice',
@@ -62,12 +62,12 @@ function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
     address: '10.44.0.2/32',
     endpoint: '',
     connected: false,
-    receiveBytes: 0,
-    transmitBytes: 0,
+    receiveBytes: 0n,
+    transmitBytes: 0n,
     disabled: false,
     routes: [],
     ...overrides,
-  } as Device.AsObject;
+  } as Device;
 }
 
 function makeUser(overrides: Partial<User> = {}): User {

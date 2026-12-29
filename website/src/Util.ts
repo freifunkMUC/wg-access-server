@@ -1,6 +1,7 @@
+import { Timestamp } from '@bufbuild/protobuf/wkt';
 import { ConnectError } from '@connectrpc/connect';
 import { formatDistance } from 'date-fns';
-import { Timestamp, toDate } from './Api';
+import { toDate } from './Api';
 
 // Errors reaching the UI are either errors of the API client, plain Errors or -
 // in theory - anything a rejected promise carries, so narrow instead of casting.
@@ -88,7 +89,8 @@ const byteUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
 
 // formatBytes writes an amount of traffic in the largest unit that fits, in
 // steps of 1000 and rounded to a whole number: 1500 is "2KB".
-export function formatBytes(bytes: number): string {
+export function formatBytes(counter: number | bigint): string {
+  const bytes = Number(counter);
   let power = 0;
   while (power < byteUnits.length - 1 && bytes >= 1000 ** (power + 1)) {
     power++;
