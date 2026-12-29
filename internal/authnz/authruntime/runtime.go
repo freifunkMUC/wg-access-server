@@ -198,6 +198,23 @@ func (p *ProviderRuntime) SetSession(w http.ResponseWriter, r *http.Request, s *
 		return err
 	}
 
+	// Asked once more now that the session exists. Revoking somebody's access
+	// marks them first and ends their sessions after, so a sign-in that passed
+	// the check above just before the mark can store its session just after
+	// the sessions were ended - and it would work again the day the block is
+	// lifted. Whoever is refused here was marked before this session existed,
+	// so nothing else ends it.
+	if s.Identity != nil && p.checkLogin != nil {
+		if err := p.checkLogin(s.Identity); err != nil {
+			if endErr := p.browserSessions.End(s.ID); endErr != nil {
+				traces.Logger(r.Context()).Error(fmt.Errorf("failed to end the session of a sign-in that was refused: %w", endErr))
+			}
+			// the cookie is on its way already; this takes it back
+			_ = authsession.ClearSession(p.store, p.browserSessions, r, w)
+			return err
+		}
+	}
+
 	// A session without an identity is a provider keeping state in the middle
 	// of its flow - the OIDC nonce, for instance. Nobody signed in yet.
 	if s.Identity != nil && p.recordLogin != nil {
