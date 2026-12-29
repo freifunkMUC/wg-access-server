@@ -817,7 +817,8 @@ anybody else, and port 53 of the host stays free.</p>
 <span class="w">    </span><span class="nt">volumes</span><span class="p">:</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"wg-access-server-data:/data"</span>
 <span class="w">    </span><span class="nt">ports</span><span class="p">:</span>
-<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"8000:8000/tcp"</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"8443:8443/tcp"</span><span class="w"> </span><span class="c1"># the web UI, over HTTPS with a self-signed certificate</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"127.0.0.1:8000:8000/tcp"</span><span class="w"> </span><span class="c1"># plain HTTP only for this machine: it would carry passwords unencrypted</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"51820:51820/udp"</span>
 <span class="w">    </span><span class="nt">devices</span><span class="p">:</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"/dev/net/tun:/dev/net/tun"</span>
@@ -848,7 +849,8 @@ docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> 
 </code></pre></div>
 <p>Keep the private key: the device configurations handed out so far only work with it. Put the
 variables into an <code>.env</code> file next to <code>docker-compose.yml</code> to have them at the next start.</p>
-<p>Then add a device in wg-access-server at <code>http://&lt;raspberry-pi&gt;:8000</code> and connect. Pi-hole's web
+<p>Then add a device in wg-access-server at <code>https://&lt;raspberry-pi&gt;:8443</code> and connect; the browser
+warns about the self-signed certificate once. Pi-hole's web
 interface at <code>http://&lt;raspberry-pi&gt;:8080/admin</code> shows the queries of the VPN clients - all coming
 from wg-access-server's address, because it forwards them.</p>
 <h2 id="check-that-it-works">Check that it works<a class="headerlink" href="#check-that-it-works" title="Permanent link"> ¶</a></h2>

@@ -1206,7 +1206,8 @@ blocks, unblocks or deletes all of them, a few requests at a time, and says how 
 failure in the middle does not stop the rest, and "10 devices blocked, 2 failed" is what you get if
 two of them were gone already.</p>
 <p>A device whose expiry passes loses its peer within a minute; the server checks for it rather than
-waiting for the next restart. Blocking takes effect right away, on every replica sharing a database.
+waiting for the next restart. Blocking takes effect right away, on every replica sharing a PostgreSQL
+database; replicas sharing MySQL follow within 30 seconds (<a href="https://www.freie-netze.org/wg-access-server/storage/#several-replicas-on-mysql">why</a>).
 Both are recorded in the <a href="https://www.freie-netze.org/wg-access-server/audit/">audit log</a>, and
 <code>wg_access_server_devices_blocked</code> counts the devices in that state wherever the device
 <a href="#metrics">metrics</a> are enabled.</p>
@@ -1217,7 +1218,8 @@ backup nobody can account for - the key icon on the device gives it a <strong>ne
 browser hands back the configuration that goes with it.</p>
 <p>The device keeps everything else: its name, its address, the networks behind it, its expiry. Nothing
 else has to be changed around it, and the old key stops reaching the VPN the moment the new one is
-stored - on every replica, not only the one that took the request.</p>
+stored - on every replica, not only the one that took the request (with MySQL the other replicas
+follow within 30 seconds).</p>
 <p>Your own devices only. The private half of the new key is made in the browser and never sent
 anywhere, so this is the person using the device, not an admin acting on it. An admin who wants
 somebody's device off the VPN blocks it or deletes it - see <a href="#device-access">device access</a> and

@@ -429,6 +429,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#what-ties-a-sign-in-to-the-browser-that-started-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What ties a sign-in to the browser that started it
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -894,6 +905,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#what-ties-a-sign-in-to-the-browser-that-started-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What ties a sign-in to the browser that started it
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1176,7 +1198,9 @@ config file (config.yaml).</p>
 <span class="w">    </span><span class="c1"># Mark the session cookie as Secure so browsers only send it over HTTPS.</span>
 <span class="w">    </span><span class="c1"># Defaults to false, because the web UI is also served over plain HTTP on</span>
 <span class="w">    </span><span class="c1"># `port` - enabling this while users reach the UI over http:// silently</span>
-<span class="w">    </span><span class="c1"># breaks login. Turn it on when the UI is only reachable via HTTPS.</span>
+<span class="w">    </span><span class="c1"># breaks login. Turn it on when the UI is only reachable via HTTPS, also</span>
+<span class="w">    </span><span class="c1"># behind a proxy that terminates TLS. WG_SESSION_COOKIE_SECURE=true or</span>
+<span class="w">    </span><span class="c1"># --session-cookie-secure does the same.</span>
 <span class="w">    </span><span class="nt">secure</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
 <span class="w">  </span><span class="nt">simple</span><span class="p">:</span>
 <span class="w">    </span><span class="c1"># Users is a list of htpasswd encoded username:password pairs</span>
@@ -1195,6 +1219,7 @@ config file (config.yaml).</p>
 <span class="w">    </span><span class="c1"># the name tells the users of different providers apart, so the server refuses to start otherwise.</span>
 <span class="w">    </span><span class="c1"># Do not rename it once people have signed in: the name is remembered with them, and a sign-in</span>
 <span class="w">    </span><span class="c1"># through a provider of another name is refused (see "One identifier, one provider").</span>
+<span class="w">    </span><span class="c1"># Without a name the provider is called "OIDC" ("GitLab" for gitlab, the key under 'multiple').</span>
 <span class="w">    </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="s">"My</span><span class="nv"> </span><span class="s">OIDC</span><span class="nv"> </span><span class="s">Backend"</span>
 <span class="w">    </span><span class="c1"># Should point to the OIDC Issuer (excluding /.well-known/openid-configuration)</span>
 <span class="w">    </span><span class="nt">issuer</span><span class="p">:</span><span class="w"> </span><span class="s">"https://identity.example.com"</span>
@@ -1252,7 +1277,9 @@ config file (config.yaml).</p>
 <span class="w">    </span><span class="nt">baseURL</span><span class="p">:</span><span class="w"> </span><span class="s">"https://mygitlab.example.com"</span>
 <span class="w">    </span><span class="nt">clientID</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;client-id&gt;"</span>
 <span class="w">    </span><span class="nt">clientSecret</span><span class="p">:</span><span class="w"> </span><span class="s">"&lt;client-secret&gt;"</span>
-<span class="w">    </span><span class="nt">redirectURL</span><span class="p">:</span><span class="w"> </span><span class="s">"https:///wg-access-server.example.com/callback"</span>
+<span class="w">    </span><span class="nt">redirectURL</span><span class="p">:</span><span class="w"> </span><span class="s">"https://wg-access-server.example.com/callback"</span>
+<span class="w">    </span><span class="c1"># Without emailDomains every account of this GitLab instance may sign in -</span>
+<span class="w">    </span><span class="c1"># on gitlab.com that is anybody. There is no restriction by group.</span>
 <span class="w">    </span><span class="nt">emailDomains</span><span class="p">:</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">example.com</span>
 <span class="w">  </span><span class="nt">github</span><span class="p">:</span>
@@ -1284,6 +1311,12 @@ config file (config.yaml).</p>
 <p>The server starts even if an OIDC or GitLab provider does not answer. It logs an error, and the
 sign-in asks the provider again until it has answered; until then it replies with <code>503</code>. A wrong
 <code>issuer</code> or <code>baseURL</code> shows up the same way, so check the log after changing it.</p>
+<h3 id="what-ties-a-sign-in-to-the-browser-that-started-it">What ties a sign-in to the browser that started it<a class="headerlink" href="#what-ties-a-sign-in-to-the-browser-that-started-it" title="Permanent link"> ¶</a></h3>
+<p>Every OIDC and GitLab sign-in sends a <code>nonce</code>, and PKCE (S256) to a provider whose discovery
+document offers it; a GitHub sign-in always sends PKCE. The ID token that comes back with the code has to carry that nonce, also when
+the claims are read from the UserInfo endpoint, and has to name the same <code>sub</code> as the UserInfo
+response. A provider that leaves the nonce out of the ID token still works; the log says so at
+every sign-in, because such a sign-in is only tied to its browser where PKCE is used.</p>
 <h2 id="profile-pictures">Profile pictures<a class="headerlink" href="#profile-pictures" title="Permanent link"> ¶</a></h2>
 <p>The account button can show the picture an OIDC provider sends in the <code>picture</code> claim. It is off by
 default: the browser loads the picture from where the claim points, so that host sees the address of
@@ -1327,6 +1360,15 @@ networks somebody reaches.</p>
 server has no way to ask the provider in between. A group that is taken away therefore takes effect
 when they sign in again, as an admin right does today.</p>
 <p>Somebody in no policy, and everybody signing in through basic or simple auth, keeps <code>vpn.allowedIPs</code>.</p>
+<p><strong>A rule over a claim the provider did not send does not apply.</strong> Keycloak, Dex and others leave a
+claim out when it is empty, so somebody who is in no group has no <code>groups</code> claim at all. Their
+sign-in goes through, the rule counts as not matched - also a negated one such as
+<code>!('Guests' in groups)</code> - and the log names the rule and the claim. This holds for <code>claimMapping</code>
+too: no <code>admin</code>, and no claim for <code>accessClaim</code>, so a server that asks for an access claim still
+refuses them. Up to v1.6.0 such a sign-in was refused with a <code>400</code>, and the person kept the policies
+of their last sign-in. Now they are in no policy and their devices may reach <code>vpn.allowedIPs</code>. If
+that is more than a policy gives, keep people without a group out with <code>accessClaim</code>, or narrow
+<code>vpn.allowedIPs</code> to what everybody may reach.</p>
 <p>The admin page shows which policies somebody ended up in, which is how a rule is checked against
 what the provider actually sends.</p>
 <h2 id="changing-your-password">Changing your password<a class="headerlink" href="#changing-your-password" title="Permanent link"> ¶</a></h2>
@@ -1338,17 +1380,30 @@ Somebody signed in that way can now set their own instead, under <em>Account set
 <li>What they set is kept as a bcrypt hash in the <code>users</code> table, together with the configured entry it
   was set against. While that entry is unchanged, their password is the one that counts and the
   configured one stops working.</li>
+<li>While the database cannot be read, nobody listed in the config file signs in with a password and
+  no action that asks for one goes through: the server cannot tell whether the configured password
+  is still the one that counts, and does not guess.</li>
 <li><strong>An admin editing the entry in the config file takes it back</strong>: the stored password was set
   against an entry that is no longer there, so it is ignored and the configured password counts
   again. That is how a password is reset - there is no other way in, by design.</li>
+<li><strong>The admin account from <code>adminPassword</code> follows the same rule</strong>, with the configured password as
+  its entry: once the admin has set a password of their own, that one signs in and <code>adminPassword</code>
+  does not, also after a restart and on every replica. To take it back, set a <em>different</em>
+  <code>adminPassword</code> - starting again with the same one changes nothing. The server says at start when
+  the admin has a password of their own.</li>
 <li>Changing it <strong>ends every other session</strong> of that person <strong>and revokes their API tokens</strong>.
-  Whoever knew the old password may be holding a session, or have made a token with it.</li>
+  Whoever knew the old password may be holding a session, or have made a token with it.
+  A sign-in with the old password that is under way at that moment, or still waiting for its second
+  factor, gets no session either and is asked to sign in again. For the second factor that is
+  looked at before the code, so a code or recovery code is not used up by it. A second step whose
+  password was given to v1.6.0, during an upgrade, is completed as that version would have.</li>
 <li>It is stored as <strong>bcrypt</strong>, which salts every hash itself: the salt is part of the stored string,
   so the same password set by two people does not look the same, and one precomputed set of hashes
   cannot be tried against the whole table. The configured entries are whatever an admin wrote -
   <code>htpasswd</code> also writes unsalted SHA-1 (<code>{SHA}</code>), which is why <code>htpasswd -nB</code> (bcrypt) is the one
   to use there.</li>
-<li>A password set here has to be at least 10 characters. The configured entries are not held to that:
+<li>A password set here has to be at least 10 characters and at most 72 bytes, which is all bcrypt
+  takes. The configured entries are not held to that:
   those are an admin's business, and refusing them at sign-in would lock people out.</li>
 <li><strong>Five wrong passwords</strong> - here, when turning the second factor off or when replacing the recovery
   codes - stop the password from being checked for 15 minutes after the last wrong one. A stolen
@@ -1375,7 +1430,8 @@ as many as they like: one to carry, one in a drawer.</p>
   enough. Further passkeys leave both alone.</li>
 <li><strong>Registering one asks for the password</strong>, as turning the second factor off does: a browser left
   signed in, or a stolen session, would otherwise be enough to add one and lock the owner out.</li>
-<li>Removing the last one hands the account back to the password alone, and the question says so.</li>
+<li><strong>Removing one asks for the password</strong> too, for the same reason. Removing the last one hands the
+  account back to the password alone, and the question says so.</li>
 <li><strong>A passkey can be renamed.</strong> The name is the person's own label, and a drawer key that moved to a
   keyring should not have to be registered again to say so. Only the name changes: the credential
   and the sign count stay as they are, so a renamed passkey signs its owner in exactly as before.</li>
@@ -1390,12 +1446,15 @@ localhost aside - that is the WebAuthn specification, not a choice made here. Se
 over TLS, or behind a proxy that does; the page says so rather than offering a button that
 cannot work.</p>
 </div>
-<p>Which host the passkey is bound to comes from <code>vpn.externalHost</code>. Behind a reverse proxy that is the
+<p>Which host the passkey is bound to comes from <code>externalHost</code>. Behind a reverse proxy that is the
 name people type, which is what it has to be: the <code>Host</code> header is whatever reached the server. With
 no <code>externalHost</code> configured, the request's host is used instead, and the server says so at startup:
 a passkey registered under one name is not offered under another, so whoever registers one through a
 second name - or through a proxy that passes a different <code>Host</code> on - ends up with a credential the
 sign-in page will not ask for.</p>
+<p>The port of the site is taken from the request when <code>externalHost</code> has none, but only from a request
+for that same host. If the web UI is reached on another port than 443 through a proxy that does not
+pass the <code>Host</code> header on, write the port into <code>externalHost</code> (<code>vpn.example.com:8443</code>).</p>
 <h2 id="two-factor-authentication">Two-factor authentication<a class="headerlink" href="#two-factor-authentication" title="Permanent link"> ¶</a></h2>
 <p>Somebody signing in with <code>simple</code> auth can ask for a code from an authenticator app on top of their
 password, on the same tab. It works anywhere, including over plain HTTP, which is why it is
@@ -1413,7 +1472,10 @@ phones and servers rarely agree on the second.</p>
   browser it was turned on in stays signed in.</li>
 <li><strong>A code signs in once.</strong> It is good for the current thirty second step and the one either side,
   so that phones and servers need not agree on the second, but the step it was accepted at is
-  remembered and nothing up to that step is taken again (RFC 6238 §5.2).</li>
+  remembered and nothing up to that step is taken again (RFC 6238 §5.2). The code that turned the
+  second factor on counts as used too: the first sign-in afterwards needs the next one.
+  With several replicas the database decides which of two sign-ins with one code was first, and
+  the same holds for a recovery code and for the answer to a passkey challenge.</li>
 <li><strong>Ten recovery codes</strong> come with it, shown once. Each signs in once and is used up by it. Only
   their hashes are kept, so nothing here can show them again - and they are hashed with SHA-256
   rather than bcrypt, because they are long random strings and ten slow hashes per attempt would be
@@ -1425,11 +1487,18 @@ phones and servers rarely agree on the second.</p>
   <code>user.recovery_codes</code>, with how many were left beforehand and never the codes themselves.</li>
 <li><strong>Turning it off asks for the password</strong>, so that a browser left signed in is not enough to take
   it away.</li>
-<li><strong>An admin can remove it</strong> for somebody whose phone is gone, from the user list under <em>admin</em>.
+<li><strong>The authenticator app and passkeys are set up and removed separately.</strong> Turning the app off
+  leaves the passkeys, which are still asked for; somebody who started with a passkey can add the
+  app, and with it recovery codes, at any time.</li>
+<li><strong>An admin can remove it</strong> for somebody whose phone is gone, from the user list under <em>admin</em>:
+  the authenticator app, the recovery codes and every passkey.
   Their password alone then signs them in again, so it is as much trust as handing out a password -
   and it is recorded as <code>user.two_factor_reset</code>. It ends every session of that person and revokes
   their API tokens, and it needs the admin's web session: an API token, even an admin's, cannot do it.</li>
 </ul>
+<p>When the storage cannot be read at the moment of a sign-in, a second factor is asked for anyway:
+the password alone must not be enough just because the database did not answer. Until it does,
+nobody signs in with a password.</p>
 <p>The password step and the code step are two requests. Between them the browser holds a cookie that
 says whose password was right and expires after five minutes; it is not a login, and nothing reads
 an identity out of it. A code posted without that step sends the browser back to the sign-in page.</p>
@@ -1454,6 +1523,10 @@ signed in, and what their identity provider said about them, is kept by the serv
   tokens (and, for a deletion, their devices). A revoked user is also refused at the next request of
   any session that somehow survives, and at sign-in. The admin user list marks them <strong>Access revoked</strong>
   until a block on one of their devices is lifted.</li>
+<li><strong>A request that was already under way</strong> when its session or token ended is refused as well. The API
+  asks again once it has read the request, and once more before it adds a device or hands out a token,
+  so nothing is created for somebody who was just signed out. Such a request gets <code>unauthenticated</code>
+  (HTTP 401), or <code>permission_denied</code> (403) when the access of the user was revoked.</li>
 <li>It takes effect <strong>everywhere at once</strong>: a session is read from the storage on every request, so
   there is nothing to tell the other replicas.</li>
 </ul>
@@ -1511,9 +1584,21 @@ a warning in the log naming both providers.</p>
 <li>Which provider somebody belongs to is the one in that row. For somebody who has not signed in
   since the row was introduced, it is the provider their devices were added through.</li>
 <li>Basic and Simple Auth count as one: both check the users the configuration lists.</li>
+<li>An identifier is compared exactly. MySQL and MariaDB find <code>alice</code> for <code>Alice</code>, <code>álice</code> and a few
+  more with their default collation; such a sign-in is refused rather than taken for the person
+  already there.</li>
 <li><strong>Renaming a provider</strong> - the <code>name</code> of an <code>oidc</code>, <code>gitlab</code> or <code>github</code> backend - makes everybody
   who signed in through it somebody of another provider. Keep the name. Deleting a user in the web
   UI frees their identifier, along with their devices and their API tokens.</li>
+<li><strong>A provider without a <code>name</code></strong> runs under a default: <code>OIDC</code> for <code>auth.oidc</code>, <code>GitLab</code> for
+  <code>auth.gitlab</code>, and the key for a provider under <code>auth.multiple</code>. Up to v1.6.0 <code>auth.oidc</code> and
+  every <code>gitlab</code> provider without a name stored their users with no provider at all, which this
+  check cannot tell from "unknown". Their users are recorded under the default at their next
+  sign-in, and their sessions and API tokens keep working as long as only one provider is without a
+  name. Write the default into the configuration as its <code>name</code>, so that it stays - exactly the
+  default: under it the sessions and API tokens from before keep working, as long as it is the only
+  provider that has no name or its default as name. Under any other name they are refused, and the
+  API tokens have to be made again.</li>
 </ul>
 <h3 id="how-long-access-outlasts-a-removal">How long access outlasts a removal<a class="headerlink" href="#how-long-access-outlasts-a-removal" title="Permanent link"> ¶</a></h3>
 <p>Revoking a user in the web UI ends their sessions and tokens at once and records that their access
@@ -1537,6 +1622,11 @@ UI - the configuration or the identity provider:</p>
 <td>Same</td>
 </tr>
 <tr>
+<td>Identity provider removed from the configuration, or renamed</td>
+<td>Refused at the next request after the server was restarted with the new configuration; works again when the provider is put back</td>
+<td>Same</td>
+</tr>
+<tr>
 <td>Admin rights taken away: <code>adminUsername</code> changed (Simple/Basic)</td>
 <td>At the next request after the server was restarted with the new value</td>
 <td>Same</td>
@@ -1553,7 +1643,8 @@ them sooner, revoke their access in the web UI, and remove them at the provider 
 <p>If a demotion at the identity provider has to take effect within a set time, shorten
 <code>sessionStore.maxAge</code> (for example <code>24h</code>: users sign in once a day) and set <code>apiTokenMaxLifetime</code> to
 match (<code>24h</code>). Then neither a session nor a token can outlast the claims of its sign-in by more than
-that. Scripts using a token have to be given a new one that often.</p>
+that. Both apply to what already exists: a session or a token older than the new value stops
+working with the restart. Scripts using a token have to be given a new one that often.</p>
 <h2 id="api-tokens">API tokens<a class="headerlink" href="#api-tokens" title="Permanent link"> ¶</a></h2>
 <p>With <code>enableApiTokens: true</code>, users can create tokens on the <em>API tokens</em> tab of <em>Account settings</em> (<code>/account/tokens</code>) in the web UI and use the API from scripts without a browser session:</p>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer wgas_..."</span><span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span>-d<span class="w"> </span><span class="s1">'{}'</span><span class="w"> </span><span class="se">\</span>
@@ -1587,6 +1678,8 @@ token has admin rights - except manage the account itself (see below). It works 
 <li><strong>A token cannot manage the account.</strong> Changing the password, setting up or turning off the second
   factor, replacing the recovery codes, adding, renaming or removing a passkey, ending sessions and,
   for an admin's token, removing somebody else's second factor are refused with <code>permission_denied</code>.
+  So is deleting a user who has a second factor or a password of their own, because that forgets
+  both; an admin's token still deletes everybody else, such as the users of an identity provider.
   Otherwise a leaked token could become the account: set a second factor its owner does not have, or
   sign them out of the browser they would notice it from.
   Listing sessions and passkeys still works, it changes nothing.</li>
@@ -1641,12 +1734,26 @@ Failed attempts are logged with the username and the remote address.</p>
 one password check at a time and further requests queue behind it. Clients at other addresses are not
 queued behind them. Behind a reverse proxy, set <code>trustedProxies</code>; otherwise all clients share the
 proxy's address and therefore one queue, so that somebody sending many requests for a username delays
-everybody else signing in with it.</p>
+everybody else signing in with it. The same holds for everybody behind one NAT address and for one IPv6
+/64 - which, with the default <code>vpn.cidrv6</code>, is all VPN clients reaching the web UI over IPv6.</p>
+<p>The queues are short. Three requests for one username from one client address are let in. Over all
+usernames, one client address may have eight requests at their password check and sixteen that are held
+back - sitting in the delay after failed attempts, or queued behind such a request. The two are counted
+apart, so that guesses being delayed do not keep out somebody at the same address who has nothing to
+wait for. In total 256 requests are let in, and one waits a minute at most. One beyond that is
+answered with <code>429 Too Many Requests</code> and a <code>Retry-After</code> header <strong>without its password being checked</strong>:
+it is not a failed attempt, costs nobody a guess and does not lengthen the delay. Somebody sharing an
+address with a person sending such requests can therefore be asked to try again, or wait up to half a
+minute, but no longer. A request whose client has gone away is dropped from the queue unchecked.</p>
+<p>When requests are refused because of the limits of one address, the log says so, at most once a minute,
+and names <code>trustedProxies</code>: an address that sends that much is usually a reverse proxy that is not
+listed there, so that all of its clients are taken for one.</p>
 <p>The second step is different: after 10 wrong codes or passkeys it is refused for 15 minutes after the
 last wrong one, and the right password does not give the attempts back. A delay alone is not enough
 there, because six digits are only a million guesses and parallel requests all wait at once. Only
 somebody who knows the password can use up these attempts, so the limit cannot lock anybody else out.</p>
-<p>Usernames longer than 256 bytes are refused without being counted or logged.</p>
+<p>Usernames longer than 256 bytes and passwords longer than 1024 bytes are refused without being checked,
+counted or logged.</p>
 <p>There is deliberately no lockout after N wrong passwords: it would let anyone keep the admin account
 locked simply by failing to log in on purpose. The failure counters are also kept per username rather than per client
 address: an attacker who changes addresses does not start over with a short delay.</p>

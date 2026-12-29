@@ -959,7 +959,7 @@ values would otherwise quietly win.</p>
 <td><code>externalHost</code></td>
 <td></td>
 <td></td>
-<td>The external domain for the server (e.g. www.mydomain.com)</td>
+<td>The host name clients reach the server under, without scheme or port (e.g. vpn.example.com)</td>
 </tr>
 <tr>
 <td><code>WG_STORAGE</code></td>
@@ -968,6 +968,14 @@ values would otherwise quietly win.</p>
 <td></td>
 <td><code>sqlite3:///data/db.sqlite3</code></td>
 <td>A storage backend connection string. See <a href="../storage/">storage docs</a></td>
+</tr>
+<tr>
+<td><code>WG_SESSION_COOKIE_SECURE</code></td>
+<td><code>--[no-]session-cookie-secure</code></td>
+<td><code>auth.sessionStore.secure</code></td>
+<td></td>
+<td><code>false</code></td>
+<td>Mark the session cookie as <code>Secure</code>, so that browsers send it over HTTPS only. Turn it on when the web UI is reached over HTTPS only, also behind a reverse proxy that terminates TLS; with it, signing in over plain <code>http://</code> no longer works. The flag and the config key each turn it on</td>
 </tr>
 <tr>
 <td><code>WG_TRUSTED_PROXIES</code></td>
@@ -1231,7 +1239,7 @@ values would otherwise quietly win.</p>
 <td><code>dns.upstream</code></td>
 <td></td>
 <td><em>resolvconf autodetection or Cloudflare DNS</em></td>
-<td>The upstream DNS servers to proxy DNS requests to. An address may name a port (e.g. <code>192.0.2.1:5353</code> or <code>[2001:db8::1]:5353</code>), otherwise port 53 is used. The first upstream is preferred; one that fails is skipped for 30 seconds so a dead resolver does not slow down every query. By default the host machine's resolveconf configuration is used to find its upstream DNS server, with a fallback to Cloudflare.</td>
+<td>The upstream DNS servers to proxy DNS requests to. An address may name a port (e.g. <code>192.0.2.1:5353</code> or <code>[2001:db8::1]:5353</code>), otherwise port 53 is used. The first upstream is preferred; one that cannot be reached - it refuses the connection, or answers neither a query nor a probe of the proxy - is skipped for 30 seconds so a dead resolver does not slow down every query. A single slow or unusable answer only sends that query to the next upstream. The upstreams should all give the same answers: the others are a fallback, so do not list a public resolver behind a filtering or an internal one. By default the host machine's resolveconf configuration is used to find its upstream DNS server, with a fallback to Cloudflare.</td>
 </tr>
 <tr>
 <td><code>WG_DNS_CACHE_SIZE</code></td>
@@ -1239,7 +1247,7 @@ values would otherwise quietly win.</p>
 <td><code>dns.cacheSize</code></td>
 <td></td>
 <td><code>10000</code></td>
-<td>How many DNS responses the embedded DNS proxy keeps in its cache. The cache is filled by what the clients query, so it is bounded and drops the least recently used entries once it is full. Set to <code>0</code> to disable caching.</td>
+<td>How many DNS responses the embedded DNS proxy keeps in its cache. The cache is filled by what the clients query, so it is bounded and drops the least recently used entries once it is full - by this number, and at 16 MiB of responses whatever the number. A response is kept for as long as its records allow, at most a day, and handed out with the remaining time. Set to <code>0</code> to disable caching.</td>
 </tr>
 <tr>
 <td><code>WG_DNS_DOMAIN</code></td>
@@ -1247,7 +1255,7 @@ values would otherwise quietly win.</p>
 <td><code>dns.domain</code></td>
 <td></td>
 <td></td>
-<td>A domain to serve configured devices authoritatively. Queries for names in the format <device>.<user>.<domain> will be answered with the device's IP addresses.</td>
+<td>A domain to serve configured devices authoritatively. Queries for names in the format <device>.<user>.<domain> will be answered with the device's IP addresses. Names are not case-sensitive, so users whose names differ only in case get no names for their devices.</td>
 </tr>
 <tr>
 <td><code>WG_CLIENTCONFIG_DNS_SERVERS</code></td>
@@ -1392,7 +1400,8 @@ policy.</p>
 <p>The rules are rebuilt when a device is added, changed or removed, and when somebody signs in, since
 that is when their policies can change. On Postgres every replica hears about both. A device that
 may not connect - blocked, or past its expiry - is in no set: it has no peer, so nothing can come
-from its address.</p>
+from its address. The networks behind such a device are not routed and not accepted as destinations
+either, until it may connect again.</p>
 <h2 id="firewall">Firewall<a class="headerlink" href="#firewall" title="Permanent link"> ¶</a></h2>
 <p>wg-access-server sets up the rules that forward the clients' traffic to the networks in
 <code>vpn.allowedIPs</code> and reject everything else they send, isolate the clients from each other with
@@ -1418,9 +1427,31 @@ affected, as it has the target of its own.</p>
 <p>Both backends set up the same rules. Switching between <code>iptables</code> and <code>nftables</code> removes the rules
 of the other one, so no old reject keeps applying next to the new rules. <code>none</code> leaves any rules of
 an earlier start in place.</p>
+<p>When the server shuts down, it removes its rules again, after the WireGuard interface - not before,
+and not if the interface could not be removed: without the rules it would forward unrestricted. A
+server that is killed leaves the interface and the rules in place; the next start replaces both.</p>
 <p>Accepting a packet only ends the chain it is in. Another firewall on the host - firewalld, ufw,
 Docker's own rules - can still drop what wg-access-server accepts, with either backend. If clients
 can connect but reach nothing, look there.</p>
+<p>With NAT off (<code>vpn.nat44: false</code>, <code>vpn.nat66: false</code>), the answers to the clients are let through by
+their connection state, so the <code>nftables</code> backend needs the kernel's connection tracking (<code>nft_ct</code>)
+then - as it does whenever a device has a network behind it.</p>
+<p>What the rules do not cover:</p>
+<ul>
+<li><strong>The host itself.</strong> The rules are about what the server forwards. Whatever listens on the host or
+  in the container - the web interface, and the DNS proxy on the server's VPN addresses - is
+  reachable for every client whatever <code>vpn.allowedIPs</code> or a policy says, and the DNS proxy also for
+  a machine outside the VPN that sends its packets for the VPN address to the server, which a host
+  in the same network can do. Linux accepts a packet for any of its addresses on any interface.
+  Restricting that is up to the host's own input rules.</li>
+<li><strong>Connections that are already open.</strong> A rule decides about the packets a client sends. When a
+  policy is tightened, the client's side of an open connection stops at once, but what the other
+  side still sends - a stream over UDP, for one - keeps arriving until the kernel's connection
+  tracking forgets the connection; a connection opened from a network behind a device goes on in
+  both directions. The same state outlives a device: an address that is handed out again shortly
+  after its device was deleted can still receive the end of the previous owner's connections.
+  Where that matters, restart the connections' other end or flush the state with <code>conntrack -D</code>.</li>
+</ul>
 <h2 id="lifecycle-commands">Lifecycle commands<a class="headerlink" href="#lifecycle-commands" title="Permanent link"> ¶</a></h2>
 <p><code>wireguard.preUp</code>, <code>postUp</code>, <code>preDown</code> and <code>postDown</code> run shell commands around the lifecycle of the
 WireGuard interface, like the options of the same name in a <code>wg-quick</code> configuration. The typical use

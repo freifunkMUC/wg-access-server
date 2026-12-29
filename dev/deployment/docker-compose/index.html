@@ -855,6 +855,9 @@ Encrypt's challenge and redirects everything else to HTTPS.</p>
 <span class="w">      </span><span class="nt">WG_ADMIN_PASSWORD</span><span class="p">:</span><span class="w"> </span><span class="s">"${WG_ADMIN_PASSWORD:?set</span><span class="nv"> </span><span class="s">WG_ADMIN_PASSWORD,</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">password</span><span class="nv"> </span><span class="s">of</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">admin</span><span class="nv"> </span><span class="s">account}"</span>
 <span class="w">      </span><span class="nt">WG_WIREGUARD_PRIVATE_KEY</span><span class="p">:</span><span class="w"> </span><span class="s">"${WG_WIREGUARD_PRIVATE_KEY:?set</span><span class="nv"> </span><span class="s">WG_WIREGUARD_PRIVATE_KEY,</span><span class="nv"> </span><span class="s">e.g.</span><span class="nv"> </span><span class="s">to</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">output</span><span class="nv"> </span><span class="s">of</span><span class="nv"> </span><span class="s">wg</span><span class="nv"> </span><span class="s">genkey}"</span>
 <span class="w">      </span><span class="nt">WG_HTTPS_ENABLED</span><span class="p">:</span><span class="w"> </span><span class="s">"false"</span><span class="w"> </span><span class="c1"># Traefik terminates TLS</span>
+<span class="w">      </span><span class="c1"># People only ever reach the web UI over HTTPS, so the browser must</span>
+<span class="w">      </span><span class="c1"># never send the session cookie over plain HTTP.</span>
+<span class="w">      </span><span class="nt">WG_SESSION_COOKIE_SECURE</span><span class="p">:</span><span class="w"> </span><span class="s">"true"</span>
 <span class="w">      </span><span class="c1"># Believe Traefik's X-Forwarded-For, so that the logs, the audit trail</span>
 <span class="w">      </span><span class="c1"># and everybody's own list of sessions name the client rather than</span>
 <span class="w">      </span><span class="c1"># Traefik. Use the network Traefik reaches this container on.</span>
@@ -868,6 +871,10 @@ Encrypt's challenge and redirects everything else to HTTPS.</p>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.routers.vpn.rule=Host(`vpn.example.com`)"</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.routers.vpn.entrypoints=websecure"</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.routers.vpn.tls.certresolver=letsencrypt"</span>
+<span class="w">      </span><span class="c1"># wg-access-server sends HSTS only on its own TLS listener, so here</span>
+<span class="w">      </span><span class="c1"># the proxy has to</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.routers.vpn.middlewares=vpn-hsts"</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.middlewares.vpn-hsts.headers.stsSeconds=31536000"</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.services.vpn.loadbalancer.server.port=8000"</span>
 
 <span class="w">  </span><span class="nt">traefik</span><span class="p">:</span>
@@ -900,8 +907,9 @@ see of their own all name one address for everybody - which makes them useless f
 exist to answer. With it, <code>X-Forwarded-For</code> is believed, but only on requests that really arrive from
 one of the networks named: a client that can reach the server directly cannot choose the address it
 is logged under. Use the network the proxy speaks to this container on - <code>docker network inspect</code>
-prints it - rather than a wider one than needed. The login throttle is keyed by username either way,
-so no header can skip it.</p>
+prints it - rather than a wider one than needed. <code>X-Real-IP</code> is read only when the proxy sends no
+<code>X-Forwarded-For</code> at all; a proxy has to set at least one of the two itself rather than pass on what
+the client sent. The login throttle counts failures by username either way, so no header can skip it.</p>
 <h2 id="behind-traefik-with-a-self-signed-certificate">Behind Traefik, with a self-signed certificate<a class="headerlink" href="#behind-traefik-with-a-self-signed-certificate" title="Permanent link"> ¶</a></h2>
 <p>The same without Let's Encrypt, for a test or a network where the certificate is not needed:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">services</span><span class="p">:</span>
@@ -920,6 +928,9 @@ so no header can skip it.</p>
 <span class="w">      </span><span class="nt">WG_ADMIN_PASSWORD</span><span class="p">:</span><span class="w"> </span><span class="s">"${WG_ADMIN_PASSWORD:?set</span><span class="nv"> </span><span class="s">WG_ADMIN_PASSWORD,</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">password</span><span class="nv"> </span><span class="s">of</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">admin</span><span class="nv"> </span><span class="s">account}"</span>
 <span class="w">      </span><span class="nt">WG_WIREGUARD_PRIVATE_KEY</span><span class="p">:</span><span class="w"> </span><span class="s">"${WG_WIREGUARD_PRIVATE_KEY:?set</span><span class="nv"> </span><span class="s">WG_WIREGUARD_PRIVATE_KEY,</span><span class="nv"> </span><span class="s">e.g.</span><span class="nv"> </span><span class="s">to</span><span class="nv"> </span><span class="s">the</span><span class="nv"> </span><span class="s">output</span><span class="nv"> </span><span class="s">of</span><span class="nv"> </span><span class="s">wg</span><span class="nv"> </span><span class="s">genkey}"</span>
 <span class="w">      </span><span class="nt">WG_HTTPS_ENABLED</span><span class="p">:</span><span class="w"> </span><span class="s">"false"</span><span class="w"> </span><span class="c1"># Traefik terminates TLS</span>
+<span class="w">      </span><span class="c1"># People only ever reach the web UI over HTTPS, so the browser must</span>
+<span class="w">      </span><span class="c1"># never send the session cookie over plain HTTP.</span>
+<span class="w">      </span><span class="nt">WG_SESSION_COOKIE_SECURE</span><span class="p">:</span><span class="w"> </span><span class="s">"true"</span>
 <span class="w">    </span><span class="nt">ports</span><span class="p">:</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"51820:51820/udp"</span>
 <span class="w">    </span><span class="nt">devices</span><span class="p">:</span>
@@ -929,6 +940,8 @@ so no header can skip it.</p>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.routers.vpn.rule=Host(`vpn.example.com`)"</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.routers.vpn.entrypoints=websecure"</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.routers.vpn.tls=true"</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.routers.vpn.middlewares=vpn-hsts"</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.middlewares.vpn-hsts.headers.stsSeconds=31536000"</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">"traefik.http.services.vpn.loadbalancer.server.port=8000"</span>
 
 <span class="w">  </span><span class="nt">traefik</span><span class="p">:</span>
@@ -970,8 +983,9 @@ and point wg-access-server at the files. Environment variables are visible in
 wg-access-server strips when it reads the file:</p>
 <div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>secrets
 wg<span class="w"> </span>genkey<span class="w"> </span>&gt;<span class="w"> </span>secrets/wg_private_key
-<span class="nb">printf</span><span class="w"> </span><span class="s1">'%s'</span><span class="w"> </span><span class="s1">'example'</span><span class="w"> </span>&gt;<span class="w"> </span>secrets/wg_admin_password
+tr<span class="w"> </span>-cd<span class="w"> </span><span class="s1">'[:alnum:]'</span><span class="w"> </span>&lt;<span class="w"> </span>/dev/urandom<span class="w"> </span><span class="p">|</span><span class="w"> </span>head<span class="w"> </span>-c<span class="w"> </span><span class="m">30</span><span class="w"> </span>&gt;<span class="w"> </span>secrets/wg_admin_password
 chmod<span class="w"> </span><span class="m">600</span><span class="w"> </span>secrets/*
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"The admin password for the web interface: </span><span class="k">$(</span>cat<span class="w"> </span>secrets/wg_admin_password<span class="k">)</span><span class="s2">"</span>
 </code></pre></div>
 <p>Then reference them through the <code>_FILE</code> variables:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">services</span><span class="p">:</span>
