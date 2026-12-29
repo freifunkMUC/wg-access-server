@@ -1,10 +1,12 @@
 package dnsproxy
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,12 +65,7 @@ func (d *DNSProxy) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 
 	switch r.Opcode {
 	case dns.OpcodeQuery:
-		// Remove EDNS0 Client Subnet information as we don't handle them in the cache
-		purgeECS(r)
-		outQuery := r.Copy()
-		// Set EDNS BufSize for forwarding to upstream
-		ensureEDNS0BufSize(outQuery)
-		m, err := d.Lookup(outQuery)
+		m, err := d.Lookup(upstreamQuery(r))
 		if err != nil {
 			logrus.Errorf("failed lookup record with error: %s\n%s", err.Error(), r)
 			HandleFailed(w, r)
@@ -81,6 +78,7 @@ func (d *DNSProxy) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 		rcode := m.Rcode
 		m.SetReply(r)
 		m.Rcode = rcode
+		setReplyEDNS(m, r)
 		truncateIfRequired(m, r, w.RemoteAddr().Network())
 		err = w.WriteMsg(m)
 		if err != nil {
@@ -123,7 +121,11 @@ func (d *DNSProxy) Lookup(m *dns.Msg) (*dns.Msg, error) {
 		resp, err := d.exchange(m, upstream)
 		if err != nil {
 			logrus.Warnf("DNS lookup failed for upstream %s: %v", upstream, err)
-			d.markFailed(upstream)
+			// an answer to something else says nothing about the upstream's
+			// health - whoever sent it may not even be the upstream
+			if !errors.Is(err, errWrongAnswer) {
+				d.markFailed(upstream)
+			}
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -154,6 +156,9 @@ func (d *DNSProxy) exchange(m *dns.Msg, upstream string) (*dns.Msg, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !answers(response, m) {
+		return nil, errWrongAnswer
+	}
 	if !response.Truncated {
 		return response, nil
 	}
@@ -162,7 +167,24 @@ func (d *DNSProxy) exchange(m *dns.Msg, upstream string) (*dns.Msg, error) {
 	if err != nil {
 		return nil, fmt.Errorf("retry over TCP failed: %w", err)
 	}
+	if !answers(response, m) {
+		return nil, errWrongAnswer
+	}
 	return response, nil
+}
+
+// errWrongAnswer is a response that is not about what was asked.
+var errWrongAnswer = errors.New("the response answers another question")
+
+// answers reports whether the response is one to the query: the same name,
+// type and class. The client library compares the id only, which leaves an
+// answer about another name to be cached under the one that was asked.
+func answers(response, query *dns.Msg) bool {
+	if len(response.Question) != 1 || len(query.Question) != 1 {
+		return false
+	}
+	got, asked := response.Question[0], query.Question[0]
+	return got.Qtype == asked.Qtype && got.Qclass == asked.Qclass && strings.EqualFold(got.Name, asked.Name)
 }
 
 // upstreamAddr adds the default DNS port to an upstream that does not name
@@ -253,24 +275,61 @@ func minTTL(m *dns.Msg) time.Duration {
 	return time.Duration(min) * time.Second
 }
 
-func purgeECS(m *dns.Msg) {
-	if opt := m.IsEdns0(); opt != nil {
-		filtered := opt.Option[:0]
-		for _, option := range opt.Option {
-			if option.Option() != dns.EDNS0SUBNET {
-				filtered = append(filtered, option)
-			}
-		}
-		opt.Option = filtered
-	}
+// upstreamQuery builds the query that goes to the upstream for a client's
+// query. Nothing but the question is taken over as it is: the answer is
+// cached for every client, so it must not depend on anything else one of
+// them sent - an id it chose, a client subnet, a cookie, a second OPT
+// record, records in the other sections, recursion switched off.
+//
+// What a validating client needs is carried over: CD, AD and DO. They are
+// part of the cache key.
+func upstreamQuery(r *dns.Msg) *dns.Msg {
+	query := new(dns.Msg)
+	query.Id = dns.Id()
+	query.Question = []dns.Question{r.Question[0]}
+	query.RecursionDesired = true
+	query.CheckingDisabled = r.CheckingDisabled
+	query.AuthenticatedData = r.AuthenticatedData
+	query.SetEdns0(upstreamUDPSize, wantsDNSSEC(r))
+	return query
 }
 
-func ensureEDNS0BufSize(m *dns.Msg) {
-	if opt := m.IsEdns0(); opt != nil {
-		opt.SetUDPSize(1232)
-	} else {
-		m.SetEdns0(1232, false)
+// upstreamUDPSize is the EDNS buffer size the proxy announces, to the
+// upstream and to its clients: https://dnsflagday.net/2020/
+const upstreamUDPSize = 1232
+
+// wantsDNSSEC reports whether the query has the DO bit set. Every OPT record
+// counts, not only the last one, which is all IsEdns0 looks at.
+func wantsDNSSEC(m *dns.Msg) bool {
+	for _, rr := range m.Extra {
+		if opt, ok := rr.(*dns.OPT); ok && opt.Do() {
+			return true
+		}
 	}
+	return false
+}
+
+// setReplyEDNS replaces the upstream's OPT record in a reply by one of the
+// proxy's own, and only for a client that sent one. The upstream's belongs
+// to the exchange with the upstream: its options - a cookie, for one - are
+// not for the client, let alone for the next one served from the cache.
+func setReplyEDNS(reply, query *dns.Msg) {
+	extra := reply.Extra[:0:0]
+	for _, rr := range reply.Extra {
+		if rr.Header().Rrtype != dns.TypeOPT {
+			extra = append(extra, rr)
+		}
+	}
+	reply.Extra = extra
+
+	if query.IsEdns0() == nil {
+		// an extended response code cannot be said without an OPT record
+		if reply.Rcode > 0xF {
+			reply.Rcode = dns.RcodeServerFailure
+		}
+		return
+	}
+	reply.SetEdns0(upstreamUDPSize, wantsDNSSEC(query))
 }
 
 func truncateIfRequired(response *dns.Msg, original *dns.Msg, transport string) {

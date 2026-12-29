@@ -1,0 +1,247 @@
+package dnsproxy
+
+import (
+	"net"
+	"sync"
+	"testing"
+
+	"github.com/miekg/dns"
+)
+
+// recordingUpstream is a resolver that keeps the queries it was sent and
+// answers them with what answer makes of them.
+type recordingUpstream struct {
+	addr string
+
+	mu      sync.Mutex
+	queries []*dns.Msg
+}
+
+func newRecordingUpstream(t *testing.T, answer func(query *dns.Msg) *dns.Msg) *recordingUpstream {
+	t.Helper()
+
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := &recordingUpstream{addr: conn.LocalAddr().String()}
+	server := &dns.Server{PacketConn: conn, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		upstream.mu.Lock()
+		upstream.queries = append(upstream.queries, r.Copy())
+		upstream.mu.Unlock()
+		_ = w.WriteMsg(answer(r))
+	})}
+	started := make(chan struct{})
+	server.NotifyStartedFunc = func() { close(started) }
+	go func() { _ = server.ActivateAndServe() }()
+	<-started
+	t.Cleanup(func() { _ = server.Shutdown() })
+	return upstream
+}
+
+func (u *recordingUpstream) seen() []*dns.Msg {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]*dns.Msg{}, u.queries...)
+}
+
+// addressAnswer answers every query with one A record, signed when the query
+// asks for DNSSEC records, and with a cookie as a resolver would add one.
+func addressAnswer(query *dns.Msg) *dns.Msg {
+	response := new(dns.Msg)
+	response.SetReply(query)
+	name := query.Question[0].Name
+	response.Answer = append(response.Answer, &dns.A{
+		Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
+		A:   net.IPv4(192, 0, 2, 1),
+	})
+	if opt := query.IsEdns0(); opt != nil {
+		response.SetEdns0(1232, opt.Do())
+		response.IsEdns0().Option = append(response.IsEdns0().Option,
+			&dns.EDNS0_COOKIE{Code: dns.EDNS0COOKIE, Cookie: "aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb"})
+		if opt.Do() {
+			response.AuthenticatedData = true
+			response.Answer = append(response.Answer, &dns.RRSIG{
+				Hdr:         dns.RR_Header{Name: name, Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 300},
+				TypeCovered: dns.TypeA, Algorithm: dns.ECDSAP256SHA256, Labels: 2, OrigTtl: 300,
+				SignerName: "test.", Signature: "AAAA",
+			})
+		}
+	}
+	return response
+}
+
+// serve sends a client's query through the proxy as the listener would.
+func serve(t *testing.T, proxy *DNSProxy, query *dns.Msg) *dns.Msg {
+	t.Helper()
+	recorder := &responseRecorder{}
+	proxy.ServeDNS(recorder, query)
+	if recorder.msg == nil {
+		t.Fatal("no response written")
+	}
+	return recorder.msg
+}
+
+// The answer to a query is cached for every client, so the query the upstream
+// sees must not carry anything one client chose beyond the question: not its
+// id, not a client subnet or a cookie - in whichever OPT record -, not
+// records in the other sections, and not "no recursion".
+func TestUpstreamQueryTakesOnlyTheQuestionFromTheClient(t *testing.T) {
+	upstream := newRecordingUpstream(t, addressAnswer)
+	proxy := newTestProxy(t, upstream.addr)
+
+	query := new(dns.Msg)
+	query.SetQuestion("www.example.test.", dns.TypeA)
+	query.Id = 4242
+	query.RecursionDesired = false
+	query.Answer = append(query.Answer, &dns.A{
+		Hdr: dns.RR_Header{Name: "other.example.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
+		A:   net.IPv4(192, 0, 2, 99),
+	})
+	subnet := func() dns.EDNS0 {
+		return &dns.EDNS0_SUBNET{Code: dns.EDNS0SUBNET, Family: 1, SourceNetmask: 24, Address: net.IPv4(203, 0, 113, 0)}
+	}
+	// two OPT records, as the listener lets them through: each with a subnet
+	for i := 0; i < 2; i++ {
+		opt := &dns.OPT{Hdr: dns.RR_Header{Name: ".", Rrtype: dns.TypeOPT}}
+		opt.SetUDPSize(4096)
+		opt.Option = append(opt.Option, subnet(), &dns.EDNS0_COOKIE{Code: dns.EDNS0COOKIE, Cookie: "cccccccccccccccc"})
+		query.Extra = append(query.Extra, opt)
+	}
+
+	reply := serve(t, proxy, query)
+	if reply.Id != 4242 || reply.RecursionDesired || len(reply.Answer) != 1 {
+		t.Errorf("the client's reply does not match its query: id %d, rd %v, %d answers", reply.Id, reply.RecursionDesired, len(reply.Answer))
+	}
+
+	seen := upstream.seen()
+	if len(seen) != 1 {
+		t.Fatalf("the upstream saw %d queries, want 1", len(seen))
+	}
+	sent := seen[0]
+	if sent.Id == 4242 {
+		t.Error("the upstream query carries the id the client chose")
+	}
+	if !sent.RecursionDesired {
+		t.Error("the upstream query does not ask for recursion")
+	}
+	if len(sent.Question) != 1 || sent.Question[0] != query.Question[0] {
+		t.Errorf("the upstream was asked %v, want the client's question", sent.Question)
+	}
+	if len(sent.Answer) != 0 || len(sent.Ns) != 0 {
+		t.Error("records of the client's query were forwarded")
+	}
+	if len(sent.Extra) != 1 || sent.IsEdns0() == nil {
+		t.Fatalf("the upstream query has %d additional records, want one OPT record", len(sent.Extra))
+	}
+	if opt := sent.IsEdns0(); len(opt.Option) != 0 || opt.UDPSize() != upstreamUDPSize || opt.Do() {
+		t.Errorf("the upstream query's OPT record has %d options, size %d, DO %v", len(opt.Option), opt.UDPSize(), opt.Do())
+	}
+}
+
+// A validating client sets DO, and often CD and AD. Those have to reach the
+// upstream, and the signatures and the AD bit have to come back - from the
+// upstream and from the cache alike. A client that did not ask gets neither,
+// and no OPT record when it sent none.
+func TestUpstreamQueryKeepsWhatAValidatingClientNeeds(t *testing.T) {
+	upstream := newRecordingUpstream(t, addressAnswer)
+	proxy := newTestProxy(t, upstream.addr)
+
+	validating := func() *dns.Msg {
+		query := new(dns.Msg)
+		query.SetQuestion("signed.example.test.", dns.TypeA)
+		query.CheckingDisabled = true
+		query.AuthenticatedData = true
+		query.SetEdns0(4096, true)
+		return query
+	}
+
+	for _, source := range []string{"upstream", "cache"} {
+		reply := serve(t, proxy, validating())
+		if len(reply.Answer) != 2 || reply.Answer[1].Header().Rrtype != dns.TypeRRSIG {
+			t.Fatalf("from the %s: the answer has no signature: %v", source, reply.Answer)
+		}
+		if !reply.AuthenticatedData || !reply.CheckingDisabled {
+			t.Errorf("from the %s: AD %v, CD %v, want both", source, reply.AuthenticatedData, reply.CheckingDisabled)
+		}
+		opt := reply.IsEdns0()
+		if opt == nil || !opt.Do() {
+			t.Fatalf("from the %s: the reply has no OPT record with DO", source)
+		}
+		if len(opt.Option) != 0 {
+			t.Errorf("from the %s: the reply carries the upstream's EDNS options: %v", source, opt.Option)
+		}
+	}
+
+	seen := upstream.seen()
+	if len(seen) != 1 {
+		t.Fatalf("the upstream saw %d queries, want 1: the second is served from the cache", len(seen))
+	}
+	if sent := seen[0]; !sent.CheckingDisabled || !sent.AuthenticatedData || sent.IsEdns0() == nil || !sent.IsEdns0().Do() {
+		t.Errorf("the upstream query lost CD, AD or DO: %v", sent)
+	}
+
+	plain := new(dns.Msg)
+	plain.SetQuestion("signed.example.test.", dns.TypeA)
+	reply := serve(t, proxy, plain)
+	if len(reply.Answer) != 1 {
+		t.Errorf("a client that did not ask for signatures got %d records", len(reply.Answer))
+	}
+	if reply.IsEdns0() != nil {
+		t.Error("a client that sent no OPT record got one")
+	}
+	if seen := upstream.seen(); len(seen) != 2 || seen[1].IsEdns0().Do() {
+		t.Error("the plain query was not sent on its own, without DO")
+	}
+}
+
+// The DO bit counts in whichever OPT record it stands. Read from the last
+// one only, a query with two would be sent without it and cached as if with.
+func TestWantsDNSSECReadsEveryOPTRecord(t *testing.T) {
+	query := new(dns.Msg)
+	query.SetQuestion("example.test.", dns.TypeA)
+	query.SetEdns0(1232, true)
+	query.Extra = append(query.Extra, &dns.OPT{Hdr: dns.RR_Header{Name: ".", Rrtype: dns.TypeOPT}})
+
+	if !wantsDNSSEC(query) {
+		t.Fatal("DO in the first of two OPT records was not seen")
+	}
+	if sent := upstreamQuery(query); !sent.IsEdns0().Do() {
+		t.Error("the upstream query lost DO")
+	}
+}
+
+// An answer about another name must not be handed out, and above all not be
+// cached under the name that was asked. The id alone does not tell: it is
+// all the client library compares.
+func TestLookupRefusesAnAnswerToAnotherQuestion(t *testing.T) {
+	upstream := newRecordingUpstream(t, func(query *dns.Msg) *dns.Msg {
+		response := addressAnswer(query)
+		response.Question[0].Name = "other.example.test."
+		return response
+	})
+	proxy := newTestProxy(t, upstream.addr)
+
+	query := new(dns.Msg)
+	query.SetQuestion("www.example.test.", dns.TypeA)
+	if response, err := proxy.Lookup(upstreamQuery(query)); err == nil {
+		t.Fatalf("an answer to another question was accepted: %v", response.Answer)
+	}
+	if proxy.cache.Len() != 0 {
+		t.Error("an answer to another question was cached")
+	}
+	if got := proxy.orderedUpstreams(); len(got) != 1 || len(proxy.failedAt) != 0 {
+		t.Error("the upstream was marked as failing for an answer that may not be its own")
+	}
+
+	// 0x20: the case of the name does not make it another question
+	mixed := newRecordingUpstream(t, func(query *dns.Msg) *dns.Msg {
+		response := addressAnswer(query)
+		response.Question[0].Name = "WWW.example.test."
+		return response
+	})
+	proxy = newTestProxy(t, mixed.addr)
+	if _, err := proxy.Lookup(upstreamQuery(query)); err != nil {
+		t.Errorf("an answer that differs in case only was refused: %v", err)
+	}
+}
