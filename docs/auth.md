@@ -321,6 +321,8 @@ phones and servers rarely agree on the second.
   so that phones and servers need not agree on the second, but the step it was accepted at is
   remembered and nothing up to that step is taken again (RFC 6238 §5.2). The code that turned the
   second factor on counts as used too: the first sign-in afterwards needs the next one.
+  With several replicas the database decides which of two sign-ins with one code was first, and
+  the same holds for a recovery code and for the answer to a passkey challenge.
 - **Ten recovery codes** come with it, shown once. Each signs in once and is used up by it. Only
   their hashes are kept, so nothing here can show them again - and they are hashed with SHA-256
   rather than bcrypt, because they are long random strings and ten slow hashes per attempt would be

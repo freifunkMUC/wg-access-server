@@ -326,8 +326,15 @@ func (p *Passkeys) takeChallenge(subject string, user *storage.User) (*webauthn.
 		return nil, ErrNoChallenge
 	}
 
-	if err := p.storage.SetWebauthnChallenge(subject, "", nil); err != nil {
+	// Cleared only while it is still the one read above. With several
+	// replicas the lock around this is not shared, and of two answers to
+	// one challenge the database lets a single one through.
+	taken, err := p.storage.TakeWebauthnChallenge(subject, user.WebauthnChallenge)
+	if err != nil {
 		return nil, fmt.Errorf("failed to clear the passkey challenge: %w", err)
+	}
+	if !taken {
+		return nil, ErrNoChallenge
 	}
 
 	return session, nil

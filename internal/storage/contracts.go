@@ -109,6 +109,15 @@ type UserStorage interface {
 	// are still unused. They only ever change together. The user has to
 	// exist.
 	SetUserTOTP(subject string, state TOTPState) error
+	// UseTOTPStep remembers the time step a code was accepted at, and says
+	// whether it did: only for a confirmed second factor, and only for a step
+	// after the last one. It is one statement, so that of two sign-ins with
+	// the same code - on one replica or on two - exactly one is told yes.
+	UseTOTPStep(subject string, step int64) (bool, error)
+	// UseRecoveryCode replaces the unused recovery codes by what is left
+	// after one was used, and says whether it did: only while they are still
+	// what the caller read. Like UseTOTPStep it settles who was first.
+	UseRecoveryCode(subject string, before string, after string) (bool, error)
 	// SetUserDisabled says whether somebody may sign in. Disabling creates
 	// the user when they never signed in, so that an admin can keep out
 	// somebody who owns devices; enabling one that is not there does nothing.

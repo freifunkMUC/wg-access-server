@@ -345,6 +345,32 @@ func (s *InMemoryStorage) SaveUser(user *User) error {
 	return nil
 }
 
+func (s *InMemoryStorage) UseTOTPStep(subject string, step int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[subject]
+	if !ok || user.TotpEnabledAt == nil || step <= user.TotpLastStep {
+		return false, nil
+	}
+	changed := *user
+	changed.TotpLastStep = step
+	s.users[subject] = &changed
+	return true, nil
+}
+
+func (s *InMemoryStorage) UseRecoveryCode(subject string, before string, after string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[subject]
+	if !ok || user.TotpEnabledAt == nil || user.TotpRecovery != before {
+		return false, nil
+	}
+	changed := *user
+	changed.TotpRecovery = after
+	s.users[subject] = &changed
+	return true, nil
+}
+
 func (s *InMemoryStorage) SetUserTOTP(subject string, state TOTPState) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

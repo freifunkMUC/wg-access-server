@@ -621,6 +621,31 @@ func (s *SQLStorage) SetUserTOTP(subject string, state TOTPState) error {
 	return nil
 }
 
+// UseTOTPStep moves the last accepted step forward in one conditional
+// statement. The database decides who was first: a second sign-in with the
+// same code, from this process or another replica, changes no row.
+func (s *SQLStorage) UseTOTPStep(subject string, step int64) (bool, error) {
+	q := s.db.Model(&User{}).
+		Where("subject = ? AND totp_enabled_at IS NOT NULL AND totp_last_step < ?", subject, step).
+		UpdateColumns(map[string]interface{}{"totp_last_step": step})
+	if q.Error != nil {
+		return false, fmt.Errorf("failed to write the second factor of user '%s': %w", subject, q.Error)
+	}
+	return q.RowsAffected == 1, nil
+}
+
+// UseRecoveryCode swaps the recovery codes for what is left of them, as long
+// as they are still the ones the caller read.
+func (s *SQLStorage) UseRecoveryCode(subject string, before string, after string) (bool, error) {
+	q := s.db.Model(&User{}).
+		Where("subject = ? AND totp_enabled_at IS NOT NULL AND totp_recovery = ?", subject, before).
+		UpdateColumns(map[string]interface{}{"totp_recovery": after})
+	if q.Error != nil {
+		return false, fmt.Errorf("failed to write the second factor of user '%s': %w", subject, q.Error)
+	}
+	return q.RowsAffected == 1, nil
+}
+
 // SetUserDisabled writes the disabled column of one user, and nothing else.
 func (s *SQLStorage) SetUserDisabled(subject string, disabled bool) error {
 	var err error

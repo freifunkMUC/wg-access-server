@@ -199,31 +199,23 @@ func (t *TwoFactor) Check(subject string, given string) bool {
 		// somebody in must not sign anybody in again. Anything up to the
 		// last accepted step is refused, which also covers the step before
 		// it that the clock skew window would otherwise still take.
-		if step <= user.TotpLastStep {
-			return false
-		}
-		state := user.TOTP()
-		state.LastStep = step
-		if err := t.storage.SetUserTOTP(subject, state); err != nil {
-			// The code was right, but it would stay usable. Refusing is the
-			// safe way to be wrong here.
-			return false
-		}
-		return true
+		//
+		// The storage compares and writes in one statement: with several
+		// replicas the lock above is not shared, and the database is the
+		// only place that can say which of two sign-ins was first. A
+		// failure refuses, which is the safe way to be wrong here.
+		used, err := t.storage.UseTOTPStep(subject, step)
+		return err == nil && used
 	}
 
-	left, used := useRecoveryCode(user.TotpRecovery, given)
-	if !used {
+	left, found := useRecoveryCode(user.TotpRecovery, given)
+	if !found {
 		return false
 	}
-	state := user.TOTP()
-	state.Recovery = left
-	if err := t.storage.SetUserTOTP(subject, state); err != nil {
-		// The code was right, but it would stay usable. Refusing the sign-in
-		// is the safe way to be wrong here.
-		return false
-	}
-	return true
+	// Only while the codes are still the ones read above: the same one sent
+	// to another replica, or a reset in between, makes this one too late.
+	used, err := t.storage.UseRecoveryCode(subject, user.TotpRecovery, left)
+	return err == nil && used
 }
 
 // ReplaceRecoveryCodes hands out a fresh set and forgets the old one. It is
