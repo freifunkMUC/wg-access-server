@@ -558,7 +558,8 @@ last wrong one, and the right password does not give the attempts back. A delay 
 there, because six digits are only a million guesses and parallel requests all wait at once. Only
 somebody who knows the password can use up these attempts, so the limit cannot lock anybody else out.
 
-Usernames longer than 256 bytes are refused without being counted or logged.
+Usernames longer than 256 bytes and passwords longer than 1024 bytes are refused without being checked,
+counted or logged.
 
 There is deliberately no lockout after N wrong passwords: it would let anyone keep the admin account
 locked simply by failing to log in on purpose. The failure counters are also kept per username rather than per client

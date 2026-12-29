@@ -100,8 +100,8 @@ func simpleAuthPostEndpoint(c *SimpleAuthConfig, runtime *authruntime.ProviderRu
 		p := r.PostForm.Get("password")
 
 		// An empty form is not an attempt at a password, and neither is a
-		// username too long to be anybody's.
-		attempted := u != "" && p != "" && len(u) <= maxUsernameLength
+		// username or a password too long to be anybody's.
+		attempted := u != "" && p != "" && len(u) <= maxUsernameLength && len(p) <= maxPasswordLength
 		var ok bool
 		if attempted {
 			ok, err = throttle.checkPassword(r.Context(), u, r.RemoteAddr, func() bool {

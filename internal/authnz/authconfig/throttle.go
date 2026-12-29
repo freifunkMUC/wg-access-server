@@ -112,6 +112,11 @@ var (
 // written to the log in full - a form field can hold megabytes.
 const maxUsernameLength = 256
 
+// maxPasswordLength is longer than any password somebody types or a manager
+// generates. Some htpasswd formats hash the password a thousand times over,
+// which takes seconds for one that fills a request.
+const maxPasswordLength = 1024
+
 type attempts struct {
 	failures int
 	last     time.Time

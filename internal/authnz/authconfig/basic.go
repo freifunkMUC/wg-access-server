@@ -56,9 +56,9 @@ func basicAuthLogin(c *BasicAuthConfig, runtime *authruntime.ProviderRuntime, th
 		}
 
 		// A request without any credentials is the browser asking for the
-		// challenge, not a failed attempt. A username too long to be
-		// anybody's is not kept or logged either.
-		attempted := u != "" && len(u) <= maxUsernameLength
+		// challenge, not a failed attempt. A username or a password too
+		// long to be anybody's is not kept, logged or hashed either.
+		attempted := u != "" && len(u) <= maxUsernameLength && len(p) <= maxPasswordLength
 		var ok bool
 		if attempted {
 			var err error
@@ -198,6 +198,10 @@ func parsehtpassword(user string) (string, string, bool) {
 }
 
 func checkhtpasswd(required string, given string) bool {
+	// here as well: this is also how a signed-in user's password is checked
+	if len(given) > maxPasswordLength {
+		return false
+	}
 	if encoded, err := htpasswd.AcceptBcrypt(required); encoded != nil && err == nil {
 		return encoded.MatchesPassword(given)
 	}
