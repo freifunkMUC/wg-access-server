@@ -109,6 +109,7 @@ func (s *ServerService) Info(ctx context.Context, _ *connect.Request[proto.InfoR
 		Subject:                         user.Subject,
 		PasswordChangeEnabled:           s.PasswordChange && authconfig.HasPassword(user.Provider),
 		TwoFactorEnabled:                s.TwoFactor != nil && s.TwoFactor.Enabled(user.Subject),
+		AuthenticatorAppEnabled:         s.TwoFactor != nil && s.TwoFactor.CodesEnabled(user.Subject),
 		RecoveryCodesLeft:               recoveryCodesLeft(s.TwoFactor, user.Subject),
 		Passkeys:                        passkeyCount(s.Passkeys, user.Subject),
 		UserDisplayName:                 user.Name,

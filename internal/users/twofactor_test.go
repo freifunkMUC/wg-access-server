@@ -538,3 +538,23 @@ func TestResetRemovesThePasskeysAsWell(t *testing.T) {
 		t.Errorf("reset with nothing left: %v, want %v", err, ErrNoTwoFactor)
 	}
 }
+
+// Turning the second factor off is about the authenticator app. For somebody
+// with a passkey and no app it reported success and changed nothing: the
+// passkey was asked for as before.
+func TestDisableWithoutAnAuthenticatorAppSaysSo(t *testing.T) {
+	tf, s := twoFactor(t)
+	tf.UsePasskeys(NewPasskeys(s, RelyingPartyFromHost("vpn.example.com", true)))
+	addPasskey(t, s, "alice", "a-key")
+
+	if err := tf.Disable("alice", "the-configured-one"); !errors.Is(err, ErrNoTwoFactor) {
+		t.Errorf("turning off without an authenticator app: %v, want %v", err, ErrNoTwoFactor)
+	}
+	if !tf.Enabled("alice") {
+		t.Error("the passkey no longer counts")
+	}
+	// the password is still asked first
+	if err := tf.Disable("alice", "not-the-password"); !errors.Is(err, ErrWrongPassword) {
+		t.Errorf("with a wrong password: %v, want %v", err, ErrWrongPassword)
+	}
+}

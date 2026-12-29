@@ -54,6 +54,7 @@ function setInfo(overrides: Partial<InfoRes.AsObject> = {}) {
   AppState.setInfo({
     passwordChangeEnabled: true,
     twoFactorEnabled: false,
+    authenticatorAppEnabled: false,
     recoveryCodesLeft: 0,
     ...overrides,
   } as InfoRes.AsObject);
@@ -87,7 +88,7 @@ describe('two-factor authentication', () => {
 
   it('turns it on with a code and shows the recovery codes once', async () => {
     info.mockImplementation(async () => {
-      setInfo({ twoFactorEnabled: true, recoveryCodesLeft: 2 });
+      setInfo({ twoFactorEnabled: true, authenticatorAppEnabled: true, recoveryCodesLeft: 2 });
       return AppState.info!;
     });
     render(<TwoFactor />);
@@ -134,7 +135,7 @@ describe('two-factor authentication', () => {
   });
 
   it('asks for the password to turn it off', async () => {
-    setInfo({ twoFactorEnabled: true, recoveryCodesLeft: 7 });
+    setInfo({ twoFactorEnabled: true, authenticatorAppEnabled: true, recoveryCodesLeft: 7 });
     render(<TwoFactor />);
 
     expect(screen.getByText(/7 recovery codes left/)).toBeTruthy();
@@ -146,7 +147,7 @@ describe('two-factor authentication', () => {
   });
 
   it('says when the recovery codes are running out, and offers a fresh set', () => {
-    setInfo({ twoFactorEnabled: true, recoveryCodesLeft: 2 });
+    setInfo({ twoFactorEnabled: true, authenticatorAppEnabled: true, recoveryCodesLeft: 2 });
     render(<TwoFactor />);
 
     expect(screen.getByText(/2 recovery codes left/)).toBeTruthy();
@@ -158,7 +159,7 @@ describe('two-factor authentication', () => {
   // authenticator app to set up a second time
   it('replaces the recovery codes and shows the new ones', async () => {
     newCodes.mockResolvedValue({ recoveryCodes: ['EEEE-FFFF', 'GGGG-HHHH'] });
-    setInfo({ twoFactorEnabled: true, recoveryCodesLeft: 1 });
+    setInfo({ twoFactorEnabled: true, authenticatorAppEnabled: true, recoveryCodesLeft: 1 });
     render(<TwoFactor />);
 
     fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: 'the-password' } });
@@ -174,7 +175,7 @@ describe('two-factor authentication', () => {
 
   it('says so when the password for new codes is wrong', async () => {
     newCodes.mockRejectedValue(new Error('that is not your password'));
-    setInfo({ twoFactorEnabled: true, recoveryCodesLeft: 1 });
+    setInfo({ twoFactorEnabled: true, authenticatorAppEnabled: true, recoveryCodesLeft: 1 });
     render(<TwoFactor />);
 
     fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: 'not-it' } });
@@ -188,7 +189,7 @@ describe('two-factor authentication', () => {
   // be the one the new-codes button submits
   it('keeps the two password fields apart', async () => {
     newCodes.mockResolvedValue({ recoveryCodes: ['EEEE-FFFF'] });
-    setInfo({ twoFactorEnabled: true, recoveryCodesLeft: 7 });
+    setInfo({ twoFactorEnabled: true, authenticatorAppEnabled: true, recoveryCodesLeft: 7 });
     render(<TwoFactor />);
 
     fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: 'for-new-codes' } });
@@ -203,10 +204,30 @@ describe('two-factor authentication', () => {
   });
 
   it('says when there are none left at all', () => {
-    setInfo({ twoFactorEnabled: true, recoveryCodesLeft: 0 });
+    setInfo({ twoFactorEnabled: true, authenticatorAppEnabled: true, recoveryCodesLeft: 0 });
     render(<TwoFactor />);
 
     expect(screen.getByText(/No recovery codes left/)).toBeTruthy();
+  });
+
+  // A passkey alone also means "asked for a second factor". The page took
+  // that for an authenticator app: it showed "On", offered no setup and a
+  // button to turn off what was not there.
+  it('offers the setup to an account that has a passkey and no authenticator app', () => {
+    setInfo({ twoFactorEnabled: true, authenticatorAppEnabled: false, passkeys: 1 });
+    render(<TwoFactor />);
+
+    expect(screen.getByRole('button', { name: 'Set up two-factor' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Turn it off' })).toBeNull();
+    expect(screen.queryByText('On')).toBeNull();
+    expect(screen.queryByText(/No recovery codes left/)).toBeNull();
+  });
+
+  it('says that the passkeys stay when the authenticator app is turned off', () => {
+    setInfo({ twoFactorEnabled: true, authenticatorAppEnabled: true, passkeys: 2, recoveryCodesLeft: 7 });
+    render(<TwoFactor />);
+
+    expect(screen.getByText(/Your passkeys stay/)).toBeTruthy();
   });
 
   // with an identity provider the second factor belongs there

@@ -394,6 +394,10 @@ func (d *UserService) DisableTwoFactor(ctx context.Context, request *connect.Req
 		if errors.Is(err, users.ErrWrongPassword) {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("that is not your password"))
 		}
+		if errors.Is(err, users.ErrNoTwoFactor) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				errors.New("no authenticator app is set up; a passkey is removed in the list of passkeys"))
+		}
 		return nil, internalError(ctx, err, "failed to turn the second factor off")
 	}
 

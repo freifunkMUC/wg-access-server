@@ -308,6 +308,12 @@ func (t *TwoFactor) Disable(subject string, password string) error {
 	if err := t.passwords.Verify(subject, password); err != nil {
 		return err
 	}
+	// This turns the authenticator app off, and passkeys are removed one by
+	// one. With no app there is nothing to turn off, and saying it worked
+	// would leave somebody believing their passkey is no longer asked for.
+	if user, err := t.storage.GetUser(subject); err != nil || user == nil || !user.TwoFactorEnabled() {
+		return ErrNoTwoFactor
+	}
 	return t.clear(subject)
 }
 

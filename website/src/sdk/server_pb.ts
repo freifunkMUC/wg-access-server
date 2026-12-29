@@ -139,6 +139,7 @@ export declare namespace InfoRes {
 		twoFactorEnabled: boolean,
 		recoveryCodesLeft: number,
 		passkeys: number,
+		authenticatorAppEnabled: boolean,
 		apiTokenMaxLifetime?: googleProtobufDuration.Duration.AsObject,
 		userDisplayName: string,
 		userProvider: string,
@@ -323,6 +324,13 @@ export class InfoRes extends jspb.Message {
 		(jspb.Message as any).setProto3IntField(this, 24, value);
 	}
 
+	getAuthenticatorAppEnabled(): boolean {return jspb.Message.getFieldWithDefault(this, 30, false);
+	}
+
+	setAuthenticatorAppEnabled(value: boolean): void {
+		(jspb.Message as any).setProto3BooleanField(this, 30, value);
+	}
+
 	getApiTokenMaxLifetime(): googleProtobufDuration.Duration {
 		return jspb.Message.getWrapperField(this, googleProtobufDuration.Duration, 25);
 	}
@@ -392,6 +400,7 @@ export class InfoRes extends jspb.Message {
 			twoFactorEnabled: this.getTwoFactorEnabled(),
 			recoveryCodesLeft: this.getRecoveryCodesLeft(),
 			passkeys: this.getPasskeys(),
+			authenticatorAppEnabled: this.getAuthenticatorAppEnabled(),
 			apiTokenMaxLifetime: (f = this.getApiTokenMaxLifetime()) && f.toObject(),
 			userDisplayName: this.getUserDisplayName(),
 			userProvider: this.getUserProvider(),
@@ -492,6 +501,10 @@ export class InfoRes extends jspb.Message {
 		const field24 = message.getPasskeys();
 		if (field24 != 0) {
 			writer.writeInt32(24, field24);
+		}
+		const field30 = message.getAuthenticatorAppEnabled();
+		if (field30 != false) {
+			writer.writeBool(30, field30);
 		}
 		const field25 = message.getApiTokenMaxLifetime();
 		if (field25 != null) {
@@ -622,6 +635,10 @@ export class InfoRes extends jspb.Message {
 			case 24:
 				const field24 = reader.readInt32()
 				message.setPasskeys(field24);
+				break;
+			case 30:
+				const field30 = reader.readBool()
+				message.setAuthenticatorAppEnabled(field30);
 				break;
 			case 25:
 				const field25 = new googleProtobufDuration.Duration();
@@ -797,6 +814,7 @@ function InfoResFromObject(obj: InfoRes.AsObject | undefined): InfoRes | undefin
 	message.setTwoFactorEnabled(obj.twoFactorEnabled);
 	message.setRecoveryCodesLeft(obj.recoveryCodesLeft);
 	message.setPasskeys(obj.passkeys);
+	message.setAuthenticatorAppEnabled(obj.authenticatorAppEnabled);
 	message.setApiTokenMaxLifetime(DurationFromObject(obj.apiTokenMaxLifetime));
 	message.setUserDisplayName(obj.userDisplayName);
 	message.setUserProvider(obj.userProvider);

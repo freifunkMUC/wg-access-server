@@ -345,6 +345,9 @@ phones and servers rarely agree on the second.
   `user.recovery_codes`, with how many were left beforehand and never the codes themselves.
 - **Turning it off asks for the password**, so that a browser left signed in is not enough to take
   it away.
+- **The authenticator app and passkeys are set up and removed separately.** Turning the app off
+  leaves the passkeys, which are still asked for; somebody who started with a passkey can add the
+  app, and with it recovery codes, at any time.
 - **An admin can remove it** for somebody whose phone is gone, from the user list under _admin_:
   the authenticator app, the recovery codes and every passkey.
   Their password alone then signs them in again, so it is as much trust as handing out a password -

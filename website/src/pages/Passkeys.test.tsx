@@ -83,6 +83,7 @@ function setInfo(overrides: Partial<InfoRes.AsObject> = {}) {
   AppState.setInfo({
     passwordChangeEnabled: true,
     twoFactorEnabled: false,
+    authenticatorAppEnabled: false,
     passkeys: 0,
     ...overrides,
   } as InfoRes.AsObject);
@@ -248,8 +249,22 @@ describe('passkeys', () => {
     expect(asked.mock.calls[0][0]).toMatch(/last one/);
   });
 
+  // with a passkey the account "has a second factor", which is not the same
+  // as having an authenticator app: the warning used to be left out for it
+  it('warns about the last one for an account whose only second factor is that passkey', async () => {
+    setInfo({ twoFactorEnabled: true, authenticatorAppEnabled: false, passkeys: 1 });
+    list.mockResolvedValue({ items: [aPasskey()] });
+    render(<Passkeys />);
+
+    await screen.findByText('The key on my keyring');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove The key on my keyring' }));
+
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    expect(asked.mock.calls[0][0]).toMatch(/last one/);
+  });
+
   it('does not warn about the last one when an authenticator app is set up too', async () => {
-    setInfo({ twoFactorEnabled: true });
+    setInfo({ twoFactorEnabled: true, authenticatorAppEnabled: true });
     list.mockResolvedValue({ items: [aPasskey()] });
     render(<Passkeys />);
 
