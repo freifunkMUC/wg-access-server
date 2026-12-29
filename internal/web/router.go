@@ -17,12 +17,15 @@ import (
 )
 
 func Router() *mux.Router {
-	router := mux.NewRouter()
-
 	staticFiles, err := filepath.Abs("website/build")
 	if err != nil {
 		logrus.Fatal(fmt.Errorf("failed to create absolute path to website static files: %w", err))
 	}
+	return routerFor(staticFiles)
+}
+
+func routerFor(staticFiles string) *mux.Router {
+	router := mux.NewRouter()
 
 	if _, err := os.Stat(staticFiles); os.IsNotExist(err) {
 		// if the static files directory doesn't exist
@@ -37,11 +40,20 @@ func Router() *mux.Router {
 		// the react app handles routing so we also
 		// add a catch-all route to serve the react index page.
 		logrus.Info("Serving website from ./website/build")
+		// The page is the same file for everybody, but what it shows once it
+		// runs is not: a browser that keeps the document keeps it as it was
+		// left, and Back after signing out brought the signed-in page back
+		// with everything on it. The scripts and styles stay cacheable.
+		page := func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			http.ServeFile(w, r, filepath.Join(staticFiles, "index.html"))
+		}
+		router.Path("/").HandlerFunc(page)
 		router.PathPrefix("/").Handler(
 			FileServerWith404(
 				http.Dir(staticFiles),
 				func(w http.ResponseWriter, r *http.Request) bool {
-					http.ServeFile(w, r, filepath.Join(staticFiles, "index.html"))
+					page(w, r)
 					return false
 				},
 			),
