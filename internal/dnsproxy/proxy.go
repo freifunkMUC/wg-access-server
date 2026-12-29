@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/netip"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -160,6 +161,11 @@ type DNSProxy struct {
 	cache     *responseCache
 	upstream  []string
 
+	// limiter bounds the queries waiting for an upstream, tcpRetries the
+	// ones among them that are being asked again over TCP. Nil: no bound.
+	limiter    *queryLimiter
+	tcpRetries chan struct{}
+
 	// failedAt remembers when an upstream last failed, so the next queries
 	// skip it instead of waiting for its timeout again.
 	mu       sync.Mutex
@@ -179,7 +185,17 @@ func (d *DNSProxy) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 
 	switch r.Opcode {
 	case dns.OpcodeQuery:
-		m, err := d.Lookup(upstreamQuery(r))
+		m, err := d.lookup(upstreamQuery(r), sourceOf(w.RemoteAddr()))
+		if errors.Is(err, errBusy) {
+			// SERVFAIL, not REFUSED: nothing is wrong with the query or
+			// with who sent it, and asking again in a moment will work -
+			// which is what a resolver takes SERVFAIL to mean.
+			if d.limiter.shouldWarn() {
+				logrus.Warnf("too many DNS queries are waiting for the upstream servers, answering some with SERVFAIL (the last one came from %s)", sourceOf(w.RemoteAddr()))
+			}
+			HandleFailed(w, r)
+			return
+		}
 		if err != nil {
 			logrus.Errorf("failed lookup record with error: %s\n%s", err.Error(), r)
 			HandleFailed(w, r)
@@ -213,6 +229,12 @@ func (d *DNSProxy) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 
 // Lookup first checks the cache for a matching response, and if unsuccessful queries the upstream resolvers.
 func (d *DNSProxy) Lookup(m *dns.Msg) (*dns.Msg, error) {
+	return d.lookup(m, netip.Addr{})
+}
+
+// lookup is Lookup for a query that came from source, which decides whether
+// it may still wait for an upstream. What the cache answers is not limited.
+func (d *DNSProxy) lookup(m *dns.Msg, source netip.Addr) (*dns.Msg, error) {
 	key := makekey(m)
 
 	// check the cache first, unless caching is turned off
@@ -230,12 +252,22 @@ func (d *DNSProxy) Lookup(m *dns.Msg) (*dns.Msg, error) {
 		}
 	}
 
+	release, ok := d.limiter.acquire(source)
+	if !ok {
+		return nil, errBusy
+	}
+	defer release()
+
 	// fallback to upstream exchange
 	var response *dns.Msg
 	var firstErr error
 	for _, upstream := range d.orderedUpstreams() {
 		resp, err := d.exchange(m, upstream)
 		if err != nil {
+			// not the upstream's failure, and not worth a line per query
+			if errors.Is(err, errBusy) {
+				return nil, err
+			}
 			logrus.Warnf("DNS lookup failed for upstream %s: %v", upstream, err)
 			// an answer to something else says nothing about the upstream's
 			// health - whoever sent it may not even be the upstream
@@ -277,6 +309,17 @@ func (d *DNSProxy) exchange(m *dns.Msg, upstream string) (*dns.Msg, error) {
 	}
 	if !response.Truncated {
 		return response, nil
+	}
+
+	// Only these exchanges can bring in a response of up to 64 KiB, which
+	// takes megabytes while it is being handled.
+	if d.tcpRetries != nil {
+		select {
+		case d.tcpRetries <- struct{}{}:
+			defer func() { <-d.tcpRetries }()
+		default:
+			return nil, errBusy
+		}
 	}
 
 	response, _, err = d.tcpClient.Exchange(m, target)

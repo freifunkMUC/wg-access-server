@@ -55,8 +55,10 @@ func New(opts DNSServerOpts) (*DNSServer, error) {
 				Net:     "tcp",
 				Timeout: 5 * time.Second,
 			},
-			cache:    cache,
-			upstream: opts.Upstream,
+			cache:      cache,
+			upstream:   opts.Upstream,
+			limiter:    newQueryLimiter(maxQueriesInFlight, maxQueriesInFlightPerSource),
+			tcpRetries: make(chan struct{}, maxTCPRetriesInFlight),
 		},
 		auth: &DNSAuth{
 			Domain:   dns.Fqdn(opts.Domain),
