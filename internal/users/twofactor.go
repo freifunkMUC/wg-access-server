@@ -88,6 +88,29 @@ func (t *TwoFactor) CodesEnabled(subject string) bool {
 	return user.TwoFactorEnabled()
 }
 
+// Guards says whether this person has something here that stands between
+// their configured password and their account: a second factor, or a password
+// they set for themselves. Forgetting the user forgets those as well.
+func (t *TwoFactor) Guards(subject string) (bool, error) {
+	user, err := t.storage.GetUser(subject)
+	switch {
+	case errors.Is(err, storage.ErrUserNotFound):
+		// no row, but the passkeys are kept apart from it
+	case err != nil:
+		return false, fmt.Errorf("failed to read the user: %w", err)
+	case user.TwoFactorEnabled() || user.PasswordHash != "":
+		return true, nil
+	}
+	if t.passkeys == nil {
+		return false, nil
+	}
+	passkeys, err := t.passkeys.List(subject)
+	if err != nil {
+		return false, fmt.Errorf("failed to read the passkeys: %w", err)
+	}
+	return len(passkeys) > 0, nil
+}
+
 // Start begins an enrolment: a fresh secret, and the URI the QR code holds.
 // Nothing is asked of the user yet - the secret only counts once they have
 // proved with a code that their app has it too.

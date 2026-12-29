@@ -67,6 +67,21 @@ func (d *UserService) DeleteUser(ctx context.Context, request *connect.Request[p
 		return nil, errNotAdmin()
 	}
 
+	// Deleting somebody forgets their second factor and the password they
+	// set, and the configured password signs them in again. That is what an
+	// API token may not do to anybody (see ResetTwoFactor), so a token only
+	// deletes users who have neither - everybody of an identity provider.
+	if authsession.APIToken(ctx) != "" && d.TwoFactor != nil {
+		guarded, err := d.TwoFactor.Guards(req.Name)
+		if err != nil {
+			return nil, internalError(ctx, err, "failed to delete user")
+		}
+		if guarded {
+			return nil, connect.NewError(connect.CodePermissionDenied,
+				errors.New("this user has a second factor or a password of their own, which an API token cannot remove: delete them in the web UI"))
+		}
+	}
+
 	// The ways in first: the tokens and the sessions are access, the devices
 	// are what it is for. The tokens are revoked even while tokens are
 	// disabled, so that enabling them again cannot bring back the tokens of a

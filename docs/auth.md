@@ -504,6 +504,8 @@ token has admin rights - except manage the account itself (see below). It works 
 - **A token cannot manage the account.** Changing the password, setting up or turning off the second
   factor, replacing the recovery codes, adding, renaming or removing a passkey, ending sessions and,
   for an admin's token, removing somebody else's second factor are refused with `permission_denied`.
+  So is deleting a user who has a second factor or a password of their own, because that forgets
+  both; an admin's token still deletes everybody else, such as the users of an identity provider.
   Otherwise a leaked token could become the account: set a second factor its owner does not have, or
   sign them out of the browser they would notice it from.
   Listing sessions and passkeys still works, it changes nothing.
