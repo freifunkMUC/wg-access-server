@@ -38,8 +38,10 @@ markdown_extensions:
   - pymdownx.highlight
   - pymdownx.inlinehilite
   - pymdownx.superfences
-  - markdown_include.include:
-      base_path: docs
+  # includes files from the repository root; a missing one fails the build
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
   - meta
   - pymdownx.tasklist:
       custom_checkbox: true

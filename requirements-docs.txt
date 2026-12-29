@@ -1,3 +1,4 @@
+# only for `deploy.sh migrate`, which builds release tags that still use it
 markdown-include~=0.8.1
 mkdocs~=1.6.1
 mkdocs-material~=9.8.2

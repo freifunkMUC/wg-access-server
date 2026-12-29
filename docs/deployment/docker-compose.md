@@ -7,7 +7,7 @@ Checkout the [configuration docs](../configuration.md) to learn how wg-access-se
 Please also read the [Docker instructions](docker.md) for general information regarding Docker deployments.
 
 ```yaml
-{!../docker-compose.yml!}
+--8<-- "docker-compose.yml"
 ```
 
 Set the two variables and start it:
