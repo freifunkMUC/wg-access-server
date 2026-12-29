@@ -110,3 +110,17 @@ func TestPostgresConnectionStringKeepsEveryParameter(t *testing.T) {
 		t.Error("a value of one parameter turned the verification off")
 	}
 }
+
+// A parameter that cannot be read used to be left out with a warning, and the
+// connection made without the check it asked for.
+func TestAPostgresURIWithUnreadableParametersIsRefused(t *testing.T) {
+	for _, query := range []string{"sslmode=verify-full;sslrootcert=/ca.pem", "sslmode=verify-full&password=geheim%zz"} {
+		_, err := NewStorage("postgresql://wg:geheim@db/wg?" + query)
+		if err == nil {
+			t.Fatalf("%q was accepted", query)
+		}
+		if strings.Contains(err.Error(), "geheim") {
+			t.Errorf("the error shows a password: %v", err)
+		}
+	}
+}

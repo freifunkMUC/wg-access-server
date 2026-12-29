@@ -383,6 +383,12 @@ func NewStorage(uri string) (Storage, error) {
 	case "postgresql":
 		fallthrough
 	case "postgres":
+		// Left out, an sslmode that cannot be read would mean a connection
+		// without the check it asks for. The error does not quote the query,
+		// which may hold a password.
+		if _, err := url.ParseQuery(u.RawQuery); err != nil {
+			return nil, errors.New("the parameters of the storage URI cannot be read: separate them with '&' and percent-encode special characters")
+		}
 		fallthrough
 	case "mysql":
 		fallthrough

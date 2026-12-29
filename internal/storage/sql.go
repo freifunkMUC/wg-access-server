@@ -125,10 +125,8 @@ func pgconn(u *url.URL) string {
 	// as a whole left the "&" in place, so everything after the first
 	// parameter became part of its value - an sslmode named second was not
 	// set at all, and the server's certificate went unchecked.
-	query, err := url.ParseQuery(u.RawQuery)
-	if err != nil {
-		logrus.Warnf("failed to read the parameters of the storage connection string - what could not be read is ignored")
-	}
+	// NewStorage refused a query that cannot be parsed.
+	query, _ := url.ParseQuery(u.RawQuery)
 	keys := make([]string, 0, len(query))
 	for key := range query {
 		keys = append(keys, key)
