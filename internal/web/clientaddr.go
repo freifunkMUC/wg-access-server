@@ -15,8 +15,9 @@ import (
 // Nothing here grants access. The address a request came from is used for the
 // logs, the audit trail and the list of sessions somebody sees of their own -
 // all of which are useless behind a reverse proxy, where every user shares the
-// proxy's address. The login throttle deliberately does not use it and is
-// keyed by username instead, so a forged header cannot skip it.
+// proxy's address. The login throttle counts failures by username, so a forged
+// header cannot skip it; it queues requests by this address, which is why
+// they share one queue behind a proxy that is not listed.
 type TrustedProxies struct {
 	nets []netip.Prefix
 }

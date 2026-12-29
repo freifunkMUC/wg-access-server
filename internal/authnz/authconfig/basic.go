@@ -1,6 +1,7 @@
 package authconfig
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -60,11 +61,15 @@ func basicAuthLogin(c *BasicAuthConfig, runtime *authruntime.ProviderRuntime, th
 		attempted := u != "" && len(u) <= maxUsernameLength
 		var ok bool
 		if attempted {
-			var done bool
-			ok, done = throttle.checkPassword(r.Context(), u, r.RemoteAddr, func() bool {
+			var err error
+			ok, err = throttle.checkPassword(r.Context(), u, r.RemoteAddr, func() bool {
 				return checkCreds(c.Users, u, p, runtime)
 			})
-			if !done {
+			if err != nil {
+				if errors.Is(err, errTooManyChecks) {
+					tooManyChecks(w)
+					_, _ = fmt.Fprintln(w, tooManyChecksText)
+				}
 				return
 			}
 		}

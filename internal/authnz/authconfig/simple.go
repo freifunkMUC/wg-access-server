@@ -1,6 +1,7 @@
 package authconfig
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -103,11 +104,14 @@ func simpleAuthPostEndpoint(c *SimpleAuthConfig, runtime *authruntime.ProviderRu
 		attempted := u != "" && p != "" && len(u) <= maxUsernameLength
 		var ok bool
 		if attempted {
-			var done bool
-			ok, done = throttle.checkPassword(r.Context(), u, r.RemoteAddr, func() bool {
+			ok, err = throttle.checkPassword(r.Context(), u, r.RemoteAddr, func() bool {
 				return checkCreds(c.Users, u, p, runtime)
 			})
-			if !done {
+			if err != nil {
+				if errors.Is(err, errTooManyChecks) {
+					tooManyChecks(w)
+					renderLoginError(w, runtime, tooManyChecksText)
+				}
 				return
 			}
 		}
@@ -143,15 +147,18 @@ func simpleAuthPostEndpoint(c *SimpleAuthConfig, runtime *authruntime.ProviderRu
 		}
 
 		w.WriteHeader(http.StatusForbidden)
-		err = authtemplates.RenderSimpleAuthPage(w, authtemplates.SimpleAuthPage{
-			PostURL:        postURL,
-			ErrorMessage:   "Invalid username or password",
-			OtherProviders: runtime.HasOtherProviders(),
-		})
-		if err != nil {
-			logrus.Error(fmt.Errorf("failed to render simple auth login page: %w", err))
-			return
-		}
+		renderLoginError(w, runtime, "Invalid username or password")
+	}
+}
+
+func renderLoginError(w http.ResponseWriter, runtime *ProviderRuntime, message string) {
+	err := authtemplates.RenderSimpleAuthPage(w, authtemplates.SimpleAuthPage{
+		PostURL:        postURL,
+		ErrorMessage:   message,
+		OtherProviders: runtime.HasOtherProviders(),
+	})
+	if err != nil {
+		logrus.Error(fmt.Errorf("failed to render simple auth login page: %w", err))
 	}
 }
 
@@ -205,7 +212,9 @@ func finishWithCode(w http.ResponseWriter, r *http.Request, runtime *ProviderRun
 		refuseSecondFactor(w, runtime, username, r.RemoteAddr)
 		return
 	}
-	throttle.wait(username)
+	if !throttle.wait(r.Context(), username) {
+		return
+	}
 
 	if !runtime.CheckTwoFactor(username, code) {
 		throttle.recordFailure(username)
@@ -301,7 +310,9 @@ func finishWithPasskey(w http.ResponseWriter, r *http.Request, runtime *Provider
 		refuseSecondFactor(w, runtime, username, r.RemoteAddr)
 		return
 	}
-	throttle.wait(username)
+	if !throttle.wait(r.Context(), username) {
+		return
+	}
 
 	if err := runtime.FinishPasskeyLogin(r, username, answer); err != nil {
 		throttle.recordFailure(username)

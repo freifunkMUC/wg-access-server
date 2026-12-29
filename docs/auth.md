@@ -543,7 +543,15 @@ Parallel requests do not shorten the wait: for each username, one client address
 one password check at a time and further requests queue behind it. Clients at other addresses are not
 queued behind them. Behind a reverse proxy, set `trustedProxies`; otherwise all clients share the
 proxy's address and therefore one queue, so that somebody sending many requests for a username delays
-everybody else signing in with it.
+everybody else signing in with it. The same holds for everybody behind one NAT address and for one IPv6
+/64 - which, with the default `vpn.cidrv6`, is all VPN clients reaching the web UI over IPv6.
+
+The queues are short. Three requests for one username from one client address are let in, eight from one
+client address over all usernames and 256 in total; a request waits a minute at most. One beyond that is
+answered with `429 Too Many Requests` and a `Retry-After` header **without its password being checked**:
+it is not a failed attempt, costs nobody a guess and does not lengthen the delay. Somebody sharing an
+address with a person sending such requests can therefore be asked to try again, or wait up to half a
+minute, but no longer. A request whose client has gone away is dropped from the queue unchecked.
 
 The second step is different: after 10 wrong codes or passkeys it is refused for 15 minutes after the
 last wrong one, and the right password does not give the attempts back. A delay alone is not enough
