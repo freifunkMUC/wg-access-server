@@ -28,22 +28,136 @@ var upstreamCooldown = 30 * time.Second
 // is full.
 const DefaultCacheSize = 10000
 
+// maxCacheBytes bounds what the cached responses take together. The number
+// of entries alone does not bound the memory: a response may be 64 KiB, and
+// the clients decide which names are asked. 16 MiB hold the default number
+// of ordinary responses several times over.
+const maxCacheBytes = 16 << 20
+
+// maxCacheTTL is the longest a response is kept, whatever its records say.
+const maxCacheTTL = 24 * time.Hour
+
+// cacheEntryOverhead is what an entry takes besides its key and its
+// response: the bookkeeping of the map and the list, roughly.
+const cacheEntryOverhead = 160
+
 // cachedResponse is a cached upstream response together with the time it
 // stops being valid. The expiry is per entry because it comes from the TTLs
 // of the records in that response.
+//
+// The response is kept as it goes over the wire, with names compressed. The
+// parsed form takes many times that - every record carries its name as a
+// string of its own - by a factor the sender of the records controls.
 type cachedResponse struct {
-	response  *dns.Msg
+	wire      []byte
+	storedAt  time.Time
 	expiresAt time.Time
 }
 
-func newResponseCache(size int) (*lru.Cache[string, cachedResponse], error) {
-	return lru.New[string, cachedResponse](size)
+func (c cachedResponse) size(key string) int {
+	return len(key) + len(c.wire) + cacheEntryOverhead
+}
+
+// responseCache keeps the least recently used responses, bounded by their
+// number and by the bytes they take.
+type responseCache struct {
+	entries *lru.Cache[string, cachedResponse]
+
+	// mu guards bytes, and with it everything that adds or removes entries
+	mu       sync.Mutex
+	bytes    int
+	maxBytes int
+}
+
+func newResponseCache(size int) (*responseCache, error) {
+	cache := &responseCache{maxBytes: maxCacheBytes}
+	// called for every entry that leaves, from the calls below that hold mu
+	entries, err := lru.NewWithEvict(size, func(key string, entry cachedResponse) {
+		cache.bytes -= entry.size(key)
+	})
+	if err != nil {
+		return nil, err
+	}
+	cache.entries = entries
+	return cache, nil
+}
+
+// Get returns the entry for key and counts as a use of it.
+func (c *responseCache) Get(key string) (cachedResponse, bool) {
+	return c.entries.Get(key)
+}
+
+// Len is the number of entries.
+func (c *responseCache) Len() int {
+	return c.entries.Len()
+}
+
+// Remove drops the entry for key.
+func (c *responseCache) Remove(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries.Remove(key)
+}
+
+// put stores a response until expiresAt, and drops the least recently used
+// entries until the cache is within its bounds again. A response that
+// cannot be put into wire form is not stored.
+func (c *responseCache) put(key string, response *dns.Msg, expiresAt time.Time) {
+	// A copy of the header: compression is for the stored form only. The
+	// OPT record is left out, it belongs to the exchange with the upstream.
+	stored := *response
+	stored.Compress = true
+	stored.Extra = withoutOPT(response.Extra)
+	packed, err := stored.Pack()
+	if err != nil {
+		logrus.Debugf("not caching dns response for %s: %v", prettyPrintMsg(response), err)
+		return
+	}
+	// Pack returns a buffer sized for the uncompressed message, which can
+	// be many times the message: keep a copy of the exact size.
+	wire := make([]byte, len(packed))
+	copy(wire, packed)
+	entry := cachedResponse{wire: wire, storedAt: time.Now(), expiresAt: expiresAt}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// replacing an entry does not count as one leaving
+	if old, found := c.entries.Peek(key); found {
+		c.bytes -= old.size(key)
+	}
+	c.entries.Add(key, entry)
+	c.bytes += entry.size(key)
+	for c.bytes > c.maxBytes {
+		if _, _, removed := c.entries.RemoveOldest(); !removed {
+			break
+		}
+	}
+}
+
+// message returns the response of an entry with the TTLs of its records
+// counted down by the time it has been in the cache.
+func (c cachedResponse) message() (*dns.Msg, error) {
+	response := new(dns.Msg)
+	if err := response.Unpack(c.wire); err != nil {
+		return nil, err
+	}
+	age := uint32(time.Since(c.storedAt) / time.Second)
+	for _, rrs := range [][]dns.RR{response.Answer, response.Ns, response.Extra} {
+		for _, rr := range rrs {
+			header := rr.Header()
+			if header.Rrtype == dns.TypeOPT {
+				continue
+			}
+			header.Ttl -= min(age, header.Ttl)
+		}
+	}
+	return response, nil
 }
 
 type DNSProxy struct {
 	udpClient *dns.Client
 	tcpClient *dns.Client
-	cache     *lru.Cache[string, cachedResponse]
+	cache     *responseCache
 	upstream  []string
 
 	// failedAt remembers when an upstream last failed, so the next queries
@@ -105,8 +219,10 @@ func (d *DNSProxy) Lookup(m *dns.Msg) (*dns.Msg, error) {
 	if d.cache != nil {
 		if entry, found := d.cache.Get(key); found {
 			if time.Now().Before(entry.expiresAt) {
-				logrus.Debugf("dns cache hit %s", prettyPrintMsg(m))
-				return entry.response.Copy(), nil
+				if response, err := entry.message(); err == nil {
+					logrus.Debugf("dns cache hit %s", prettyPrintMsg(m))
+					return response, nil
+				}
 			}
 			// The LRU has no janitor of its own, so drop what has expired
 			// when we come across it.
@@ -144,7 +260,7 @@ func (d *DNSProxy) Lookup(m *dns.Msg) (*dns.Msg, error) {
 
 	d.cacheResponse(key, response)
 
-	return response.Copy(), nil
+	return response, nil
 }
 
 // exchange sends the query to one upstream, retrying over TCP when the
@@ -245,7 +361,7 @@ func (d *DNSProxy) cacheResponse(key string, response *dns.Msg) {
 	}
 	if ttl := minTTL(response); ttl > 0 {
 		logrus.Debugf("caching dns response for %s for %v", prettyPrintMsg(response), ttl)
-		d.cache.Add(key, cachedResponse{response: response, expiresAt: time.Now().Add(ttl)})
+		d.cache.put(key, response, time.Now().Add(min(ttl, maxCacheTTL)))
 	} else {
 		logrus.Debugf("not caching dns response for %s: minimum record TTL is 0", prettyPrintMsg(response))
 	}
@@ -263,7 +379,12 @@ func minTTL(m *dns.Msg) time.Duration {
 			if rr.Header().Rrtype == dns.TypeOPT {
 				continue
 			}
-			if ttl := rr.Header().Ttl; ttl < min {
+			ttl := rr.Header().Ttl
+			// RFC 2181, section 8: a TTL with the top bit set counts as 0
+			if ttl > math.MaxInt32 {
+				ttl = 0
+			}
+			if ttl < min {
 				min = ttl
 			}
 			found = true
@@ -314,13 +435,7 @@ func wantsDNSSEC(m *dns.Msg) bool {
 // to the exchange with the upstream: its options - a cookie, for one - are
 // not for the client, let alone for the next one served from the cache.
 func setReplyEDNS(reply, query *dns.Msg) {
-	extra := reply.Extra[:0:0]
-	for _, rr := range reply.Extra {
-		if rr.Header().Rrtype != dns.TypeOPT {
-			extra = append(extra, rr)
-		}
-	}
-	reply.Extra = extra
+	reply.Extra = withoutOPT(reply.Extra)
 
 	if query.IsEdns0() == nil {
 		// an extended response code cannot be said without an OPT record
@@ -341,4 +456,15 @@ func truncateIfRequired(response *dns.Msg, original *dns.Msg, transport string) 
 	}
 	logrus.Debugf("truncating to %d", size)
 	response.Truncate(size)
+}
+
+// withoutOPT returns the records without OPT records, in a slice of its own.
+func withoutOPT(records []dns.RR) []dns.RR {
+	kept := make([]dns.RR, 0, len(records))
+	for _, rr := range records {
+		if rr.Header().Rrtype != dns.TypeOPT {
+			kept = append(kept, rr)
+		}
+	}
+	return kept
 }

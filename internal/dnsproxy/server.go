@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/miekg/dns"
 	"github.com/sirupsen/logrus"
 )
@@ -34,10 +33,10 @@ func New(opts DNSServerOpts) (*DNSServer, error) {
 		return nil, errors.New("at least 1 upstream dns server is required for the dns proxy server to function")
 	}
 
-	var responseCache *lru.Cache[string, cachedResponse]
+	var cache *responseCache
 	if opts.CacheSize > 0 {
 		var err error
-		responseCache, err = newResponseCache(opts.CacheSize)
+		cache, err = newResponseCache(opts.CacheSize)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create the dns response cache: %w", err)
 		}
@@ -56,7 +55,7 @@ func New(opts DNSServerOpts) (*DNSServer, error) {
 				Net:     "tcp",
 				Timeout: 5 * time.Second,
 			},
-			cache:    responseCache,
+			cache:    cache,
 			upstream: opts.Upstream,
 		},
 		auth: &DNSAuth{

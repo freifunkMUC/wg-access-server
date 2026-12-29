@@ -7,13 +7,11 @@ import (
 	"testing"
 	"time"
 
-	lru "github.com/hashicorp/golang-lru/v2"
-
 	"github.com/miekg/dns"
 )
 
 // testCache returns a response cache for tests.
-func testCache(t *testing.T) *lru.Cache[string, cachedResponse] {
+func testCache(t *testing.T) *responseCache {
 	t.Helper()
 	c, err := newResponseCache(DefaultCacheSize)
 	if err != nil {
@@ -181,7 +179,7 @@ func TestDNSProxy_Lookup(t *testing.T) {
 	t.Run("Cache hit", func(t *testing.T) {
 		msg := new(dns.Msg)
 		msg.SetQuestion("example.com.", dns.TypeA)
-		proxy.cache.Add(makekey(msg), cachedResponse{response: msg, expiresAt: time.Now().Add(time.Minute)})
+		proxy.cache.put(makekey(msg), msg, time.Now().Add(time.Minute))
 
 		resp, err := proxy.Lookup(msg)
 		if err != nil {
@@ -343,7 +341,7 @@ func TestDNSProxy_ServeDNSKeepsUpstreamRcode(t *testing.T) {
 			// Serve the answer from the cache so the test needs no upstream.
 			upstream := new(dns.Msg)
 			upstream.SetRcode(query, tt.rcode)
-			proxy.cache.Add(makekey(query), cachedResponse{response: upstream, expiresAt: time.Now().Add(time.Minute)})
+			proxy.cache.put(makekey(query), upstream, time.Now().Add(time.Minute))
 
 			recorder := &responseRecorder{}
 			proxy.ServeDNS(recorder, query)
