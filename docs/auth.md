@@ -442,7 +442,7 @@ that is what [Revoke access](https://github.com/freifunkMUC/wg-access-server#tak
 in the admin user list does.
 
 What this does *not* do: end a tunnel. A device keeps connecting whether or not anybody is signed
-in - that is what [blocking a device](../#device-access) is for. A session is the web UI and the
+in - that is what [blocking a device](index.md#device-access) is for. A session is the web UI and the
 API: adding devices, downloading their configuration, and whatever else the person may do.
 
 ## What the server remembers about a sign-in
