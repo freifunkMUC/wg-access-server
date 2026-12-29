@@ -414,6 +414,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#health-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Health checks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-config-file-configyaml" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -787,6 +798,17 @@
     <span class="md-ellipsis">
       
         Branding
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#health-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Health checks
       
     </span>
   </a>
@@ -1442,6 +1464,31 @@ from the config file:</p>
 <li>A mistake in these settings keeps the server from starting.</li>
 </ul>
 <p>The footer that names the developers and links to the source is always shown.</p>
+<h2 id="health-checks">Health checks<a class="headerlink" href="#health-checks" title="Permanent link"> ¶</a></h2>
+<p>The web server answers two checks without a sign-in, both with <code>200 ok</code> or <code>500 ping failed</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Checks</th>
+<th>Use it for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/health</code></td>
+<td>storage and the WireGuard interface</td>
+<td>readiness, monitoring</td>
+</tr>
+<tr>
+<td><code>/health/live</code></td>
+<td>the WireGuard interface</td>
+<td>liveness</td>
+</tr>
+</tbody>
+</table>
+<p>A restart drops every tunnel and does not bring a database back, so whatever restarts the server
+should ask <code>/health/live</code>.</p>
 <h2 id="the-config-file-configyaml">The Config File (config.yaml)<a class="headerlink" href="#the-config-file-configyaml" title="Permanent link"> ¶</a></h2>
 <p>Here's an example config file to get started with.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">loglevel</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">info</span>
