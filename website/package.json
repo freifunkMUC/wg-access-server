@@ -2,7 +2,7 @@
   "name": "wg-access-server-website",
   "type": "module",
   "scripts": {
-    "codegen": "buf generate && npx grpc-ts-web --format binary -o src/sdk ../proto/devices.proto ../proto/sessions.proto ../proto/tokens.proto ../proto/users.proto",
+    "codegen": "buf generate && npx grpc-ts-web --format binary -o src/sdk ../proto/devices.proto ../proto/tokens.proto ../proto/users.proto",
     "dev": "vite dev --port 3000",
     "start": "npm run dev",
     "build": "npx tsc && vite build",

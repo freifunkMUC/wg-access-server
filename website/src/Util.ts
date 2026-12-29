@@ -1,7 +1,6 @@
 import { ConnectError } from '@connectrpc/connect';
 import { formatDistance } from 'date-fns';
-import timestamp_pb from 'google-protobuf/google/protobuf/timestamp_pb';
-import { toDate } from './Api';
+import { Timestamp, toDate } from './Api';
 
 // Errors reaching the UI are either errors of the API client, plain Errors or -
 // in theory - anything a rejected promise carries, so narrow instead of casting.
@@ -35,7 +34,7 @@ export function sleep(seconds: number) {
   });
 }
 
-export function lastSeen(timestamp: timestamp_pb.Timestamp.AsObject | undefined): string {
+export function lastSeen(timestamp: Timestamp | undefined): string {
   if (timestamp === undefined) {
     return 'Never';
   }
@@ -58,7 +57,7 @@ export interface DeviceAccess {
 // undefined for a device that may connect and keeps it that way, which is the
 // normal case and needs no explaining.
 export function deviceAccess(
-  device: { disabled?: boolean; expiresAt?: timestamp_pb.Timestamp.AsObject },
+  device: { disabled?: boolean; expiresAt?: Timestamp },
   now: Date = new Date(),
 ): DeviceAccess | undefined {
   if (device.disabled) {
@@ -77,7 +76,7 @@ export function deviceAccess(
 // accessRank orders devices by how much attention their access needs: the ones
 // that cannot connect last, so that sorting the column descending brings them
 // to the top.
-export function accessRank(device: { disabled?: boolean; expiresAt?: timestamp_pb.Timestamp.AsObject }): number {
+export function accessRank(device: { disabled?: boolean; expiresAt?: Timestamp }): number {
   const access = deviceAccess(device);
   if (!access) {
     return 0;

@@ -6,7 +6,7 @@ vi.mock('../Api', () => ({
   grpc: {
     sessions: { listSessions: vi.fn(), deleteSession: vi.fn(), deleteOtherSessions: vi.fn() },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
 }));
 
 vi.mock('../components/Present', () => ({ confirm: vi.fn() }));
@@ -18,15 +18,15 @@ import { toast } from '../components/Toast';
 import { Session } from '../sdk/sessions_pb';
 import { describeAgent, Sessions } from './Sessions';
 
-const listSessions = vi.mocked(grpc.sessions.listSessions);
-const deleteSession = vi.mocked(grpc.sessions.deleteSession);
-const deleteOtherSessions = vi.mocked(grpc.sessions.deleteOtherSessions);
+const listSessions = vi.mocked(grpc.sessions.listSessions, { partial: true });
+const deleteSession = vi.mocked(grpc.sessions.deleteSession, { partial: true });
+const deleteOtherSessions = vi.mocked(grpc.sessions.deleteOtherSessions, { partial: true });
 const asked = vi.mocked(confirm);
 const toasted = vi.mocked(toast);
 
-const seconds = (date: string) => ({ seconds: Math.round(new Date(date).getTime() / 1000), nanos: 0 });
+const seconds = (date: string) => ({ seconds: BigInt(Math.round(new Date(date).getTime() / 1000)), nanos: 0 });
 
-function makeSession(overrides: Partial<Session.AsObject> = {}): Session.AsObject {
+function makeSession(overrides: Partial<Session> = {}): Session {
   return {
     id: 'session-1',
     userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Firefox/128.0',
@@ -36,7 +36,7 @@ function makeSession(overrides: Partial<Session.AsObject> = {}): Session.AsObjec
     expiresAt: seconds('2026-10-01T10:00:00Z'),
     current: false,
     ...overrides,
-  } as Session.AsObject;
+  } as Session;
 }
 
 const here = makeSession({ id: 'here', current: true });

@@ -1,4 +1,3 @@
-import { Timestamp } from 'google-protobuf/google/protobuf/timestamp_pb';
 import { createClient } from '@connectrpc/connect';
 import { createGrpcWebTransport } from '@connectrpc/connect-web';
 import { Devices } from './sdk/devices_pb';
@@ -15,7 +14,7 @@ export const grpc = {
   server: createClient(Server, transport),
   users: new Users(backend),
   devices: new Devices(backend),
-  sessions: new Sessions(backend),
+  sessions: createClient(Sessions, transport),
   tokens: new Tokens(backend),
 };
 
@@ -28,18 +27,21 @@ declare global {
 
 const devtools = window.__GRPCWEB_DEVTOOLS__;
 if (devtools) {
-  devtools([grpc.users, grpc.devices, grpc.sessions, grpc.tokens]);
+  devtools([grpc.users, grpc.devices, grpc.tokens]);
 }
 
 // utils
-export function toDate(timestamp: Timestamp.AsObject): Date {
-  const t = new Timestamp();
-  t.setSeconds(timestamp.seconds);
-  t.setNanos(timestamp.nanos);
-  return t.toDate();
+// Timestamp is one of either client: the seconds are a bigint in protobuf-es.
+export interface Timestamp {
+  seconds: number | bigint;
+  nanos: number;
 }
 
-export function dateToTimestamp(date: Date): Timestamp.AsObject {
+export function toDate(timestamp: Timestamp): Date {
+  return new Date(Number(timestamp.seconds) * 1000 + timestamp.nanos / 1e6);
+}
+
+export function dateToTimestamp(date: Date) {
   return {
     seconds: Math.round(date.getTime() / 1000),
     nanos: 0,

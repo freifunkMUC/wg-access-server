@@ -61,12 +61,12 @@ export function describeAgent(userAgent: string): string {
   return platform ? `${browser.name} on ${platform.name}` : browser.name;
 }
 
-function signedIn(timestamp: Session.AsObject['createdAt']): string {
+function signedIn(timestamp: Session['createdAt']): string {
   return timestamp ? toDate(timestamp).toLocaleString() : '';
 }
 
 export const Sessions = observer(function Sessions() {
-  const [sessions, setSessions] = useState<Session.AsObject[]>();
+  const [sessions, setSessions] = useState<Session[]>();
   const [error, setError] = useState<string>();
 
   const load = useCallback(async () => {
@@ -81,7 +81,7 @@ export const Sessions = observer(function Sessions() {
     void load();
   }, [load]);
 
-  const end = async (session: Session.AsObject) => {
+  const end = async (session: Session) => {
     if (!(await confirm(`Sign out of ${describeAgent(session.userAgent)}? It has to sign in again.`))) {
       return;
     }
@@ -135,8 +135,8 @@ export const Sessions = observer(function Sessions() {
 });
 
 interface SessionTableProps {
-  sessions: Session.AsObject[];
-  onEnd: (session: Session.AsObject) => void;
+  sessions: Session[];
+  onEnd: (session: Session) => void;
 }
 
 function SessionTable({ sessions, onEnd }: SessionTableProps) {
