@@ -131,13 +131,15 @@ func resyncLoop(ctx context.Context, d *DeviceManager, resync <-chan struct{}) {
 
 // retryState is what retryLater has to remember.
 type retryState struct {
+	// delay is resyncRetryDelay as it was when the manager was made.
+	delay   time.Duration
 	mu      sync.Mutex
 	pending bool
 	// logged is when a failure was last written to the log.
 	logged time.Time
 }
 
-// retryLater asks for another sync in resyncRetryDelay because one failed with
+// retryLater asks for another sync a little later because one failed with
 // cause. There is never more than one waiting: every reminder of the storage
 // and every change runs a sync of its own, and if each that fails added a
 // retry that fails and adds the next, they would pile up for as long as the
@@ -148,13 +150,13 @@ func (d *DeviceManager) retryLater(cause error) {
 
 	if now := time.Now(); d.retry.logged.IsZero() || now.Sub(d.retry.logged) >= retryLogInterval {
 		d.retry.logged = now
-		logrus.Error(fmt.Errorf("trying again every %s: %w", resyncRetryDelay, cause))
+		logrus.Error(fmt.Errorf("trying again every %s: %w", d.retry.delay, cause))
 	}
 	if d.retry.pending {
 		return
 	}
 	d.retry.pending = true
-	time.AfterFunc(resyncRetryDelay, func() {
+	time.AfterFunc(d.retry.delay, func() {
 		d.retry.mu.Lock()
 		d.retry.pending = false
 		d.retry.mu.Unlock()

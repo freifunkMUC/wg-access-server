@@ -131,7 +131,7 @@ func validateDeviceName(name string) error {
 }
 
 func New(wg wgembed.WireGuardInterface, s storage.Storage, cidr, cidrv6 string, opts ...Option) *DeviceManager {
-	d := &DeviceManager{wg: wg, storage: s, cidr: cidr, cidrv6: cidrv6, resync: make(chan struct{}, 1)}
+	d := &DeviceManager{wg: wg, storage: s, cidr: cidr, cidrv6: cidrv6, resync: make(chan struct{}, 1), retry: retryState{delay: resyncRetryDelay}}
 	for _, opt := range opts {
 		opt(d)
 	}
