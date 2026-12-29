@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -18,6 +19,9 @@ var accessCheckInterval = time.Minute
 // resyncRetryDelay is how long a failed sync waits before it is tried again.
 // A var so tests can shorten it.
 var resyncRetryDelay = 5 * time.Second
+
+// retryLogInterval is how often a failure that lasts is logged.
+const retryLogInterval = time.Minute
 
 // accessLoop takes the WireGuard peer away from devices whose access has run
 // out. An expiry needs this pass: nothing is written when a date passes, so no
@@ -115,26 +119,56 @@ func resyncLoop(ctx context.Context, d *DeviceManager, resync <-chan struct{}) {
 			return
 		case <-resync:
 			if err := d.sync(); err != nil {
-				logrus.Error(fmt.Errorf("device sync after a storage backend event failed - trying again in %s: %w", resyncRetryDelay, err))
 				// Nothing announces the change a second time. Left at that, a
 				// database that was away for a moment would leave the peer of
 				// a deleted device, or of a replaced key, in place until
 				// something else changes.
-				d.resyncLater(ctx, resyncRetryDelay)
+				d.retryLater(fmt.Errorf("device sync failed: %w", err))
 			}
 		}
 	}
 }
 
-// resyncLater asks for a resync once delay has passed, unless ctx ends first.
-func (d *DeviceManager) resyncLater(ctx context.Context, delay time.Duration) {
-	go func() {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-		case <-timer.C:
-			d.Resync()
-		}
-	}()
+// retryState is what retryLater has to remember.
+type retryState struct {
+	mu      sync.Mutex
+	pending bool
+	// logged is when a failure was last written to the log.
+	logged time.Time
+}
+
+// retryLater asks for another sync in resyncRetryDelay because one failed with
+// cause. There is never more than one waiting: every reminder of the storage
+// and every change runs a sync of its own, and if each that fails added a
+// retry that fails and adds the next, they would pile up for as long as the
+// cause lasts. The log gets the first failure, and then one a minute.
+func (d *DeviceManager) retryLater(cause error) {
+	d.retry.mu.Lock()
+	defer d.retry.mu.Unlock()
+
+	if now := time.Now(); d.retry.logged.IsZero() || now.Sub(d.retry.logged) >= retryLogInterval {
+		d.retry.logged = now
+		logrus.Error(fmt.Errorf("trying again every %s: %w", resyncRetryDelay, cause))
+	}
+	if d.retry.pending {
+		return
+	}
+	d.retry.pending = true
+	time.AfterFunc(resyncRetryDelay, func() {
+		d.retry.mu.Lock()
+		d.retry.pending = false
+		d.retry.mu.Unlock()
+		// after the end of the loop that reads it this does nothing
+		d.Resync()
+	})
+}
+
+// syncSucceeded makes the next failure one that is logged at once.
+func (d *DeviceManager) syncSucceeded() {
+	d.retry.mu.Lock()
+	defer d.retry.mu.Unlock()
+	if !d.retry.logged.IsZero() {
+		d.retry.logged = time.Time{}
+		logrus.Info("The devices are in sync with the storage again")
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,9 +100,9 @@ func TestSyncUpdatesTheFirewallBeforeAddingPeers(t *testing.T) {
 // sync is tried again by itself, so that an error that passes delays the
 // device instead of leaving it out until the next change.
 func TestSyncAddsNoPeersWithoutFirewallAndRetries(t *testing.T) {
-	interval := firewallRetryInterval
-	firewallRetryInterval = 20 * time.Millisecond
-	t.Cleanup(func() { firewallRetryInterval = interval })
+	delay := resyncRetryDelay
+	resyncRetryDelay = 20 * time.Millisecond
+	t.Cleanup(func() { resyncRetryDelay = delay })
 
 	failing := &switchable{on: true}
 	manager, wg, log := firewallOrderManager(t, failing)
@@ -130,6 +131,60 @@ func TestSyncKeepsPeersWhenTheFirewallUpdateFails(t *testing.T) {
 	require.NoError(t, manager.sync())
 	assert.Equal(t, 1, wg.addCount(), "the second device waits for its rules")
 	assert.NotNil(t, wg.allowedIPs(testDeviceKey(t, 1)), "the first peer stays")
+}
+
+// The same for a device that is added while the server runs, which on some
+// backends reaches the manager within the call that stores it.
+func TestANewDeviceWaitsForItsRules(t *testing.T) {
+	delay := resyncRetryDelay
+	resyncRetryDelay = 20 * time.Millisecond
+	t.Cleanup(func() { resyncRetryDelay = delay })
+
+	failing := &switchable{}
+	manager, wg, _ := firewallOrderManager(t, failing)
+	require.NoError(t, manager.StartSync(t.Context(), false, false, time.Hour))
+	require.Equal(t, 1, wg.addCount())
+
+	failing.set(true)
+	_, err := manager.AddDevice(testIdentity("alice"), "phone", testDeviceKey(t, 2), "", false, "", "")
+	require.NoError(t, err)
+	time.Sleep(5 * resyncRetryDelay)
+	assert.Equal(t, 1, wg.addCount(), "the new device waits for its rules")
+
+	failing.set(false)
+	require.Eventually(t, func() bool { return wg.addCount() == 2 }, 5*time.Second, 10*time.Millisecond, "and gets its peer with them")
+}
+
+// However many syncs fail, one retry waits. With one for each of them, every
+// reminder of the storage would add another for as long as the cause lasts.
+func TestFailedSyncsShareOneRetry(t *testing.T) {
+	delay := resyncRetryDelay
+	resyncRetryDelay = 100 * time.Millisecond
+	t.Cleanup(func() { resyncRetryDelay = delay })
+
+	s := storage.NewMemoryStorage()
+	require.NoError(t, s.Open())
+	require.NoError(t, s.SaveUser(&storage.User{Subject: "alice", Policies: "contractors"}))
+	require.NoError(t, s.Save(&storage.Device{Owner: "alice", Name: "laptop", PublicKey: testDeviceKey(t, 1), Address: "10.44.0.2/32"}))
+
+	var attempts atomic.Int64
+	wg := &countingInterface{WireGuardInterface: wgembed.NewNoOpInterface(), peers: map[string]wgtypes.Peer{}}
+	manager := New(wg, s, "10.44.0.0/24", "", WithFirewallSync(func(FirewallState) error {
+		attempts.Add(1)
+		return errors.New("the rules could not be loaded")
+	}))
+	require.NoError(t, manager.StartSync(t.Context(), false, false, time.Hour))
+
+	const triggers = 20
+	for range triggers {
+		manager.Resync()
+		time.Sleep(resyncRetryDelay / 20)
+	}
+	before := attempts.Load()
+	time.Sleep(10 * resyncRetryDelay)
+	// about ten; twenty chains would make two hundred
+	assert.LessOrEqual(t, attempts.Load()-before, int64(15))
+	assert.Positive(t, attempts.Load()-before, "and it goes on trying")
 }
 
 // toldState keeps what the firewall was told last.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/freifunkMUC/wg-embed/pkg/wgembed"
+	"github.com/stretchr/testify/require"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
@@ -102,6 +103,8 @@ func TestSetDeviceRoutesReachesThePeer(t *testing.T) {
 		t.Errorf("routes = %q, want both networks", device.Routes)
 	}
 
+	// the sync that the change asks for, without waiting for it
+	require.NoError(t, manager.sync())
 	allowed := allowedIPsOf(t, wg, key)
 	for _, want := range []string{"10.44.0.2/32", "192.168.5.0/24", "2001:db8:5::/48"} {
 		if !contains(allowed, want) {
@@ -113,6 +116,7 @@ func TestSetDeviceRoutesReachesThePeer(t *testing.T) {
 	if _, err := manager.SetDeviceRoutes("alice", "site", nil); err != nil {
 		t.Fatal(err)
 	}
+	require.NoError(t, manager.sync())
 	if allowed := allowedIPsOf(t, wg, key); len(allowed) != 1 {
 		t.Errorf("the peer keeps %v after the routes were removed", allowed)
 	}

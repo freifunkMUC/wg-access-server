@@ -43,6 +43,9 @@ type DeviceManager struct {
 	// resync asks for everything to be brought in line with storage. It has
 	// one slot: one runs at a time and one more is remembered.
 	resync chan struct{}
+
+	// retry is what failed syncs wait for, see retryLater.
+	retry retryState
 }
 
 // Option configures a DeviceManager.
@@ -142,19 +145,18 @@ func (d *DeviceManager) StartSync(ctx context.Context, enableMetadataCollection,
 	// Start listening to the device add/remove events
 	d.storage.OnAdd(func(device *storage.Device) {
 		logrus.Infof("Storage event: add device '%s' (public key: '%s') for user: %s %s", device.Name, device.PublicKey, device.OwnerName, device.Owner)
-		if err := d.applyPeer(device); err != nil {
-			logrus.Error(fmt.Errorf("failed to add WireGuard peer: %w", err))
-		}
+		// the sync adds the peer, once the firewall rules know the device
 		d.Resync()
 	})
 
 	// An update is a rename or a change of the device's access. The first
 	// leaves the peer alone, the second is the whole point: a device that was
-	// blocked loses its peer, one that was allowed again gets it back. Every
-	// replica sees the event, so a change reaches all of them.
+	// blocked loses its peer at once, one that was allowed again gets it back
+	// with the sync, after its rules. Every replica sees the event, so a
+	// change reaches all of them.
 	d.storage.OnUpdate(func(device *storage.Device) {
 		logrus.Infof("Storage event: update device '%s' (public key: '%s') for user: %s %s", device.Name, device.PublicKey, device.OwnerName, device.Owner)
-		if err := d.applyPeer(device); err != nil {
+		if err := d.dropBlockedPeer(device); err != nil {
 			logrus.Error(fmt.Errorf("failed to update WireGuard peer: %w", err))
 		}
 		d.Resync()
@@ -494,7 +496,13 @@ func (d *DeviceManager) sync() error {
 	// it as no client at all. Without the rules no peer is added or changed
 	// - the ones in place keep the rules they had - until a later sync.
 	if err := d.syncFirewallState(devices); err != nil {
-		logrus.Error(fmt.Errorf("not adding peers until the firewall rules are up to date: %w", err))
+		missing := len(allowed)
+		for _, peer := range peers {
+			if allowed[peer.PublicKey.String()] {
+				missing--
+			}
+		}
+		d.retryLater(fmt.Errorf("%d devices cannot connect until the firewall rules can be updated: %w", missing, err))
 		return nil
 	}
 
@@ -525,21 +533,22 @@ func (d *DeviceManager) sync() error {
 		}
 	}
 
+	d.syncSucceeded()
 	return nil
 }
 
-// applyPeer brings the WireGuard peer of one device in line with what is
-// stored: a device that may connect has a peer, a blocked or expired one has
-// none. Removing a peer that is not there is not an error, so this can run for
-// any device without looking first.
-func (d *DeviceManager) applyPeer(device *storage.Device) error {
-	if !device.AccessAllowed(time.Now()) {
-		if err := d.wg.RemovePeer(device.PublicKey); err != nil {
-			return fmt.Errorf("failed to remove the peer of a device that may not connect: %w", err)
-		}
+// dropBlockedPeer removes the WireGuard peer of a device that may not connect.
+// Removing a peer that is not there is not an error, so this can run for any
+// device without looking first. A device that may connect is left to the sync:
+// its peer must not be there before the firewall rules know it.
+func (d *DeviceManager) dropBlockedPeer(device *storage.Device) error {
+	if device.AccessAllowed(time.Now()) {
 		return nil
 	}
-	return d.wg.AddPeer(device.PublicKey, device.PresharedKey, d.allowedIPs(device))
+	if err := d.wg.RemovePeer(device.PublicKey); err != nil {
+		return fmt.Errorf("failed to remove the peer of a device that may not connect: %w", err)
+	}
+	return nil
 }
 
 // allowedIPs are the networks the peer of a device gets: what is stored for
@@ -769,12 +778,8 @@ func (d *DeviceManager) RotateDeviceKey(user string, name string, publicKey stri
 	if err := d.wg.RemovePeer(previous); err != nil {
 		logrus.Warn(fmt.Errorf("failed to remove the peer of the replaced key: %w", err))
 	}
-	if err := d.applyPeer(changed); err != nil {
-		logrus.Warn(fmt.Errorf("failed to add the peer of the new key: %w", err))
-	}
-	// The peer was added from the device as it was read above. If the device
-	// was deleted or blocked since, the sync that followed that may be over
-	// already, and nothing else would take this peer away again.
+	// The sync adds the peer of the new key, unless the device was deleted or
+	// blocked since.
 	d.Resync()
 
 	return changed, nil

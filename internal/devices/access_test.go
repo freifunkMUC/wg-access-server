@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/freifunkMUC/wg-embed/pkg/wgembed"
+	"github.com/stretchr/testify/require"
 
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
 )
@@ -86,9 +87,7 @@ func TestEnablingADeviceGivesThePeerBack(t *testing.T) {
 	if _, err := manager.SetDeviceAccess("alice", "laptop", AccessChange{Disabled: &disabled}); err != nil {
 		t.Fatal(err)
 	}
-	if !wg.has(key) {
-		t.Error("the device has no peer after the block was lifted")
-	}
+	require.Eventually(t, func() bool { return wg.has(key) }, 5*time.Second, 5*time.Millisecond, "the device has no peer after the block was lifted")
 }
 
 // A device whose access has run out must not be configured again - not by a
@@ -160,9 +159,7 @@ func TestPostponingTheExpiryGivesThePeerBack(t *testing.T) {
 	if _, err := manager.SetDeviceAccess("alice", "laptop", AccessChange{ExpiresAt: &later}); err != nil {
 		t.Fatal(err)
 	}
-	if !wg.has(key) {
-		t.Error("the device has no peer after its expiry was moved into the future")
-	}
+	require.Eventually(t, func() bool { return wg.has(key) }, 5*time.Second, 5*time.Millisecond, "the device has no peer after its expiry was moved into the future")
 }
 
 // Each of the two can be changed on its own: an admin who only blocks a device
