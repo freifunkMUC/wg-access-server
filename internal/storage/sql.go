@@ -62,6 +62,15 @@ type SQLStorage struct {
 	sqlType          string
 	connectionString string
 	allocationMu     sync.Mutex
+	catchUp          catchUp
+}
+
+// OnReconnect registers what to do when changes may have been missed. Besides
+// what the watcher of the backend reports - a reconnect, an event without its
+// row - that is every catchUpInterval: see there.
+func (s *SQLStorage) OnReconnect(cb func()) {
+	s.Watcher.OnReconnect(cb)
+	s.catchUp.add(cb)
 }
 
 func NewSqlStorage(u *url.URL) *SQLStorage {
@@ -200,7 +209,7 @@ func (s *SQLStorage) Open() error {
 	// so replicas starting at the same time take turns. Replacing a trigger
 	// is a DROP and a CREATE: two replicas doing that at once can fail with
 	// "trigger already exists" or deadlock each other.
-	return s.withSchemaLock(func() error {
+	err = s.withSchemaLock(func() error {
 		// See migrations.go. The error matters: a failed migration used to
 		// be swallowed here, which is how MySQL ended up without the unique
 		// index on public_key for years.
@@ -209,6 +218,11 @@ func (s *SQLStorage) Open() error {
 		}
 		return s.attachWatcher(db, sqlDB, table)
 	})
+	if err != nil {
+		return err
+	}
+	s.catchUp.start()
+	return nil
 }
 
 // attachWatcher sets up how this replica learns about device changes.
@@ -263,6 +277,7 @@ func (s *SQLStorage) sqlDB() (*sql.DB, error) {
 }
 
 func (s *SQLStorage) Close() error {
+	s.catchUp.stopReminders()
 	if s.db == nil {
 		return nil
 	}

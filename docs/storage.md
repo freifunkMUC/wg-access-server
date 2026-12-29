@@ -49,7 +49,13 @@ backend for that setup. MySQL also supports multiple replicas.
 If you have pgbouncer running in front of PostgreSQL, make sure it is running in "Session pooling" mode,
 as the more aggressive modes like "Transaction Pooling" break LISTEN/NOTIFY which we rely on.
 They also break the session-level advisory lock that keeps replicas from assigning the same VPN
-address to two devices created at the same time.
+address to two devices created at the same time. A replica behind a pooler in transaction mode starts
+without a warning and hears of no change; it then only catches up with the reading of all devices that
+every SQL backend does every 30 seconds.
+
+Every backend reads the devices again every 30 seconds, whatever it heard, and a reading that fails
+is tried again after 5 seconds. A notification that was lost, or a database that was away when one
+arrived, therefore delays a change on that replica instead of dropping it.
 
 Example connection string:
 
@@ -80,6 +86,15 @@ talks to all of them through [this golang driver](https://github.com/go-sql-driv
 Example connection string:
 
 - `mysql://user:password@localhost:3306/database?tls=false`
+
+#### Several replicas on MySQL
+
+MySQL has nothing like `LISTEN`/`NOTIFY`, so a replica is not told what another one changed. The
+replica that takes a request applies it at once. The others read the devices again every 30
+seconds: a new device, a deleted one, a replaced key or a lifted block reaches them within that
+time, and so does the DNS zone. What is checked on every request - sessions, API tokens, whether
+somebody's access was revoked - is read from the database each time and holds everywhere at once.
+If a deletion has to reach every replica within a second, use PostgreSQL.
 
 !!! note "MySQL: list columns become text"
 

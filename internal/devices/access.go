@@ -15,6 +15,10 @@ import (
 // has passed. A var so tests can shorten it.
 var accessCheckInterval = time.Minute
 
+// resyncRetryDelay is how long a failed sync waits before it is tried again.
+// A var so tests can shorten it.
+var resyncRetryDelay = 5 * time.Second
+
 // accessLoop takes the WireGuard peer away from devices whose access has run
 // out. An expiry needs this pass: nothing is written when a date passes, so no
 // storage event announces it, and a device would keep its peer until the next
@@ -101,8 +105,26 @@ func resyncLoop(ctx context.Context, d *DeviceManager, resync <-chan struct{}) {
 			return
 		case <-resync:
 			if err := d.sync(); err != nil {
-				logrus.Error(fmt.Errorf("device sync after a storage backend event failed: %w", err))
+				logrus.Error(fmt.Errorf("device sync after a storage backend event failed - trying again in %s: %w", resyncRetryDelay, err))
+				// Nothing announces the change a second time. Left at that, a
+				// database that was away for a moment would leave the peer of
+				// a deleted device, or of a replaced key, in place until
+				// something else changes.
+				d.resyncLater(ctx, resyncRetryDelay)
 			}
 		}
 	}
+}
+
+// resyncLater asks for a resync once delay has passed, unless ctx ends first.
+func (d *DeviceManager) resyncLater(ctx context.Context, delay time.Duration) {
+	go func() {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+			d.Resync()
+		}
+	}()
 }

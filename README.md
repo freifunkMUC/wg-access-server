@@ -145,7 +145,8 @@ failure in the middle does not stop the rest, and "10 devices blocked, 2 failed"
 two of them were gone already.
 
 A device whose expiry passes loses its peer within a minute; the server checks for it rather than
-waiting for the next restart. Blocking takes effect right away, on every replica sharing a database.
+waiting for the next restart. Blocking takes effect right away, on every replica sharing a PostgreSQL
+database; replicas sharing MySQL follow within 30 seconds ([why](https://www.freie-netze.org/wg-access-server/storage/#several-replicas-on-mysql)).
 Both are recorded in the [audit log](https://www.freie-netze.org/wg-access-server/audit/), and
 `wg_access_server_devices_blocked` counts the devices in that state wherever the device
 [metrics](#metrics) are enabled.
@@ -159,7 +160,8 @@ browser hands back the configuration that goes with it.
 
 The device keeps everything else: its name, its address, the networks behind it, its expiry. Nothing
 else has to be changed around it, and the old key stops reaching the VPN the moment the new one is
-stored - on every replica, not only the one that took the request.
+stored - on every replica, not only the one that took the request (with MySQL the other replicas
+follow within 30 seconds).
 
 Your own devices only. The private half of the new key is made in the browser and never sent
 anywhere, so this is the person using the device, not an admin acting on it. An admin who wants
