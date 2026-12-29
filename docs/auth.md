@@ -616,12 +616,19 @@ proxy's address and therefore one queue, so that somebody sending many requests 
 everybody else signing in with it. The same holds for everybody behind one NAT address and for one IPv6
 /64 - which, with the default `vpn.cidrv6`, is all VPN clients reaching the web UI over IPv6.
 
-The queues are short. Three requests for one username from one client address are let in, eight from one
-client address over all usernames and 256 in total; a request waits a minute at most. One beyond that is
+The queues are short. Three requests for one username from one client address are let in. Over all
+usernames, one client address may have eight requests at their password check and sixteen that are held
+back - sitting in the delay after failed attempts, or queued behind such a request. The two are counted
+apart, so that guesses being delayed do not keep out somebody at the same address who has nothing to
+wait for. In total 256 requests are let in, and one waits a minute at most. One beyond that is
 answered with `429 Too Many Requests` and a `Retry-After` header **without its password being checked**:
 it is not a failed attempt, costs nobody a guess and does not lengthen the delay. Somebody sharing an
 address with a person sending such requests can therefore be asked to try again, or wait up to half a
 minute, but no longer. A request whose client has gone away is dropped from the queue unchecked.
+
+When requests are refused because of the limits of one address, the log says so, at most once a minute,
+and names `trustedProxies`: an address that sends that much is usually a reverse proxy that is not
+listed there, so that all of its clients are taken for one.
 
 The second step is different: after 10 wrong codes or passkeys it is refused for 15 minutes after the
 last wrong one, and the right password does not give the attempts back. A delay alone is not enough

@@ -21,8 +21,8 @@ func holdTurns(t *testing.T, throttle *loginThrottle, key turnKey, n int) {
 	}
 	for range n - 1 {
 		go func() {
-			if release, err := throttle.takeTurn(ctx, key); err == nil {
-				release()
+			if turn, err := throttle.takeTurn(ctx, key); err == nil {
+				turn.release()
 			}
 			done <- struct{}{}
 		}()
@@ -37,7 +37,7 @@ func holdTurns(t *testing.T, throttle *loginThrottle, key turnKey, n int) {
 		for range n - 1 {
 			<-done
 		}
-		first()
+		first.release()
 	})
 }
 
@@ -87,11 +87,11 @@ func TestARequestBeyondTheQueueIsRefusedUnchecked(t *testing.T) {
 func TestOneClientAddressIsLimitedOverAllUsernames(t *testing.T) {
 	throttle := newLoginThrottle()
 	for i := range maxChecksPerClient {
-		release, err := throttle.takeTurn(context.Background(), turnKey{fmt.Sprintf("user%d", i), clientKey("192.0.2.1:1")})
+		turn, err := throttle.takeTurn(context.Background(), turnKey{fmt.Sprintf("user%d", i), clientKey("192.0.2.1:1")})
 		if err != nil {
 			t.Fatalf("request %d: %v", i, err)
 		}
-		defer release()
+		defer turn.release()
 	}
 
 	_, err := throttle.checkPassword(context.Background(), "somebody", "192.0.2.1:1", unchecked(t))
@@ -111,11 +111,11 @@ func TestWaitingRequestsAreLimitedInTotal(t *testing.T) {
 
 	throttle := newLoginThrottle()
 	for i := range maxChecks {
-		release, err := throttle.takeTurn(context.Background(), turnKey{"alice", clientKey(fmt.Sprintf("192.0.2.%d:1", i))})
+		turn, err := throttle.takeTurn(context.Background(), turnKey{"alice", clientKey(fmt.Sprintf("192.0.2.%d:1", i))})
 		if err != nil {
 			t.Fatalf("request %d: %v", i, err)
 		}
-		defer release()
+		defer turn.release()
 	}
 	_, err := throttle.checkPassword(context.Background(), "bob", "198.51.100.1:1", unchecked(t))
 	if !errors.Is(err, errTooManyChecks) {
@@ -160,8 +160,8 @@ func TestAnAbandonedRequestIsNotChecked(t *testing.T) {
 	if got := throttle.failures("bob"); got != 1 {
 		t.Errorf("%d failures after an abandoned request, want the 1 from before", got)
 	}
-	if len(throttle.turns) != 0 || len(throttle.clients) != 0 || throttle.checks != 0 {
-		t.Errorf("left behind: %d queue entries, %d clients, %d checks", len(throttle.turns), len(throttle.clients), throttle.checks)
+	if len(throttle.turns) != 0 || len(throttle.clients)+len(throttle.waiting) != 0 || throttle.checks != 0 {
+		t.Errorf("left behind: %d queue entries, %d clients, %d checks", len(throttle.turns), len(throttle.clients)+len(throttle.waiting), throttle.checks)
 	}
 }
 
