@@ -36,11 +36,15 @@ func main() {
 	}
 	logrus.SetLevel(level)
 	logrus.SetReportCaller(true)
-	logrus.SetFormatter(&logrus.TextFormatter{
+	var formatter logrus.Formatter = &logrus.TextFormatter{
 		CallerPrettyfier: func(f *runtime.Frame) (string, string) {
 			return "", fmt.Sprintf("%s:%d", filepath.Base(f.File), f.Line)
 		},
-	})
+	}
+	if onTerminal() {
+		formatter = escapeControl{formatter}
+	}
+	logrus.SetFormatter(formatter)
 
 	for _, c := range commands {
 		if clicmd == c.Name() {
