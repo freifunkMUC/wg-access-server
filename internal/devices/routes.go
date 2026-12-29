@@ -288,11 +288,13 @@ func (d *DeviceManager) firewallState(devices []*storage.Device) (FirewallState,
 	state := FirewallState{Routed: []string{}, Policies: map[string][]string{}}
 	now := time.Now()
 	for _, device := range devices {
-		state.Routed = append(state.Routed, device.RouteList()...)
-
+		// Its peer is gone and with it the route into the tunnel. Rules
+		// that still accepted its networks would then let the clients out
+		// to wherever the host routes those addresses otherwise.
 		if !device.AccessAllowed(now) {
 			continue
 		}
+		state.Routed = append(state.Routed, device.RouteList()...)
 		for _, policy := range policiesOf[device.Owner] {
 			state.Policies[policy] = append(state.Policies[policy], network.SplitAddresses(device.Address)...)
 			state.Policies[policy] = append(state.Policies[policy], device.RouteList()...)

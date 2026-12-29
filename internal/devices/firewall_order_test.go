@@ -131,3 +131,82 @@ func TestSyncKeepsPeersWhenTheFirewallUpdateFails(t *testing.T) {
 	assert.Equal(t, 1, wg.addCount(), "the second device waits for its rules")
 	assert.NotNil(t, wg.allowedIPs(testDeviceKey(t, 1)), "the first peer stays")
 }
+
+// toldState keeps what the firewall was told last.
+type toldState struct {
+	mu    sync.Mutex
+	state FirewallState
+}
+
+func (l *toldState) set(state FirewallState) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.state = state
+	return nil
+}
+
+func (l *toldState) routed() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string{}, l.state.Routed...)
+}
+
+// routingManager is a running manager with one device that has a network of
+// each family behind it, and what its firewall was told last.
+func routingManager(t *testing.T, device *storage.Device) (*DeviceManager, *toldState) {
+	t.Helper()
+	withHostNetworks(t, "192.0.2.0/24")
+
+	s := storage.NewMemoryStorage()
+	require.NoError(t, s.Open())
+	device.Owner, device.Name, device.PublicKey = "alice", "site", testDeviceKey(t, 1)
+	device.Address = "10.44.0.2/32, fd48:4c4:7aa9::2/128"
+	device.Routes = "192.168.5.0/24, 2001:db8:5::/48"
+	device.CreatedAt = time.Now()
+	require.NoError(t, s.Save(device))
+
+	told := &toldState{}
+	wg := &countingInterface{WireGuardInterface: wgembed.NewNoOpInterface(), peers: map[string]wgtypes.Peer{}}
+	manager := New(wg, s, "10.44.0.0/24", "fd48:4c4:7aa9::/64", WithFirewallSync(told.set))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	require.NoError(t, manager.StartSync(ctx, false, false, time.Hour))
+	require.Equal(t, []string{"192.168.5.0/24", "2001:db8:5::/48"}, told.routed(), "the networks behind the device are routed while it may connect")
+	return manager, told
+}
+
+// The rules accept the networks behind the devices as destinations for the
+// clients. When a device is blocked, its peer goes and with it the route into
+// the tunnel - the rules have to follow, in both families: otherwise they
+// let the clients through to wherever the host sends those addresses now,
+// its default route included.
+func TestBlockedDeviceLosesItsRoutedNetworksInTheFirewall(t *testing.T) {
+	manager, told := routingManager(t, &storage.Device{})
+
+	disabled := true
+	_, err := manager.SetDeviceAccess("alice", "site", AccessChange{Disabled: &disabled})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(told.routed()) == 0 }, 5*time.Second, 10*time.Millisecond,
+		"the firewall still routes %v for a blocked device", told.routed())
+
+	// and they come back with the device
+	disabled = false
+	_, err = manager.SetDeviceAccess("alice", "site", AccessChange{Disabled: &disabled})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(told.routed()) == 2 }, 5*time.Second, 10*time.Millisecond)
+}
+
+// The same when the access runs out. Nothing is written when a date passes,
+// so no storage event asks for the rules: the pass that removes the peer has
+// to.
+func TestExpiredDeviceLosesItsRoutedNetworksInTheFirewall(t *testing.T) {
+	expires := time.Now().Add(150 * time.Millisecond)
+	manager, told := routingManager(t, &storage.Device{ExpiresAt: &expires})
+
+	// the pass that runs once a minute
+	time.Sleep(200 * time.Millisecond)
+	removeBlockedPeers(context.Background(), manager)
+	require.Eventually(t, func() bool { return len(told.routed()) == 0 }, 5*time.Second, 10*time.Millisecond,
+		"the firewall still routes %v for an expired device", told.routed())
+}
