@@ -284,6 +284,7 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 		DeviceManager: deviceManager,
 		Tokens:        tokens,
 		Sessions:      browserSessions,
+		Claims:        claims,
 		Passwords:     passwords,
 		TwoFactor:     twoFactor,
 		Passkeys:      passkeys,
