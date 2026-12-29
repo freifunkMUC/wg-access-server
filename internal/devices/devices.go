@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -300,6 +301,17 @@ func (d *DeviceManager) addDeviceLocked(identity *authsession.Identity, name str
 		return nil, invalid("Device name already taken.")
 	}
 
+	// The storage is asked as well. MySQL and MariaDB compare names without
+	// case, some of them without trailing spaces: "NAS" is "nas" to them. The
+	// comparison above lets such a name through, and saving it would then
+	// replace the device that has it - with its block, its expiry and its
+	// routes.
+	if taken, err := d.nameTakenInStorage(identity.Subject, name, nil); err != nil {
+		return nil, err
+	} else if taken {
+		return nil, invalid("Device name already taken.")
+	}
+
 	// Checked under the allocation lock together with the name, so two
 	// requests at the same time cannot both slip past the limit.
 	if d.maxDevicesPerUser > 0 && len(devices) >= d.maxDevicesPerUser {
@@ -413,6 +425,23 @@ func (d *DeviceManager) addDeviceLocked(identity *authsession.Identity, name str
 	}
 
 	return device, nil
+}
+
+// nameTakenInStorage reports whether the storage finds a device of owner under
+// name, other than except. It is how a name is caught that the storage takes
+// for one that exists although it is spelled differently.
+func (d *DeviceManager) nameTakenInStorage(owner string, name string, except *storage.Device) (bool, error) {
+	found, err := d.storage.Get(owner, name)
+	if errors.Is(err, storage.ErrDeviceNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to look for a device of that name: %w", err)
+	}
+	if except != nil && found.PublicKey == except.PublicKey {
+		return false, nil
+	}
+	return true, nil
 }
 
 func (d *DeviceManager) SaveDevice(device *storage.Device) error {
@@ -629,6 +658,13 @@ func (d *DeviceManager) RenameDevice(user string, name string, newName string) (
 			if existing.Name == newName {
 				return invalid("Device name already taken.")
 			}
+		}
+		// as in addDeviceLocked; a device may take another spelling of its
+		// own name
+		if taken, err := d.nameTakenInStorage(user, newName, device); err != nil {
+			return err
+		} else if taken {
+			return invalid("Device name already taken.")
 		}
 
 		renamed, err = d.storage.Rename(device, newName)
