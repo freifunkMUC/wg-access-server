@@ -600,7 +600,10 @@ func (s *SQLStorage) BlockForOwner(owner string) ([]*Device, error) {
 	var blocked []*Device
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("owner = ? AND disabled = ?", owner, false).Find(&blocked).Error; err != nil {
+		// Not "disabled = false": a row written by a version that did not
+		// know the column has NULL there, which reads as "not disabled" and
+		// equals nothing. Such a device would have stayed connected.
+		if err := tx.Where("owner = ? AND disabled IS NOT TRUE", owner).Find(&blocked).Error; err != nil {
 			return fmt.Errorf("failed to list the devices of the user: %w", err)
 		}
 
