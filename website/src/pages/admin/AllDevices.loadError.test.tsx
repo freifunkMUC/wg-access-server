@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from '@bufbuild/protobuf';
 
 // AppState reads window.matchMedia at module load time; jsdom does not
 // implement it, so stub it before any imports are evaluated.
@@ -34,8 +35,9 @@ import { grpc } from '../../Api';
 import { AppState } from '../../AppState';
 import { AllDevices } from './AllDevices';
 import { Device } from '../../sdk/devices_pb';
+import { UserSchema } from '../../sdk/users_pb';
 
-const listUsers = vi.mocked(grpc.users.listUsers);
+const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
 const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
 
 function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
@@ -89,7 +91,7 @@ describe('AllDevices initial load', () => {
 
   it('renders the device and user tables when the fetch succeeds', async () => {
     listUsers.mockResolvedValue({
-      items: [{ name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: false }],
+      items: [create(UserSchema, { name: 'alice', displayName: 'Alice Doe', policies: [], twoFactor: false, accessRevoked: false })],
     });
     listAllDevices.mockResolvedValue({
       items: [makeDevice({ name: 'work-laptop', connected: true }), makeDevice({ name: 'phone', connected: false })],

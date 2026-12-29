@@ -70,8 +70,8 @@ function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
   } as Device.AsObject;
 }
 
-function makeUser(overrides: Partial<User.AsObject> = {}): User.AsObject {
-  return { name: 'alice', displayName: 'Alice Example', policies: [], ...overrides } as User.AsObject;
+function makeUser(overrides: Partial<User> = {}): User {
+  return { name: 'alice', displayName: 'Alice Example', policies: [], ...overrides } as User;
 }
 
 // The display name comes from the identity provider, where anybody may carry

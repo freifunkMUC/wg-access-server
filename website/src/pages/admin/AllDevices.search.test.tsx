@@ -46,7 +46,7 @@ import { Device } from '../../sdk/devices_pb';
 import { User } from '../../sdk/users_pb';
 import { AllDevices, filterDevices, filterUsers } from './AllDevices';
 
-const listUsers = vi.mocked(grpc.users.listUsers);
+const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
 const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
 
 function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
@@ -69,8 +69,8 @@ function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
   } as Device.AsObject;
 }
 
-function makeUser(overrides: Partial<User.AsObject> = {}): User.AsObject {
-  return { name: 'alice', displayName: 'Alice Example', policies: [], ...overrides } as User.AsObject;
+function makeUser(overrides: Partial<User> = {}): User {
+  return { name: 'alice', displayName: 'Alice Example', policies: [], ...overrides } as User;
 }
 
 describe('filterDevices', () => {
@@ -144,7 +144,7 @@ describe('filterUsers', () => {
     makeUser({ name: 'bob', displayName: 'Bob Roe', policies: ['contractors'] }),
     makeUser({ name: 'carol', displayName: 'Carol', policies: [], twoFactor: false }),
   ];
-  const names = (result: User.AsObject[]) => result.map((u) => u.name);
+  const names = (result: User[]) => result.map((u) => u.name);
 
   it('keeps everything without a search', () => {
     expect(filterUsers(users, '')).toHaveLength(3);

@@ -26,7 +26,7 @@ import { errorMessage, lastSeen } from '../Util';
 // Passkeys is the other second factor: a credential the browser holds, which
 // only this site can ask for.
 export const Passkeys = observer(function Passkeys() {
-  const [passkeys, setPasskeys] = useState<Passkey.AsObject[]>();
+  const [passkeys, setPasskeys] = useState<Passkey[]>();
   const [name, setName] = useState('');
   // asked for to add one, as when turning the second factor off
   const [password, setPassword] = useState('');
@@ -80,7 +80,7 @@ export const Passkeys = observer(function Passkeys() {
   // Renaming touches nothing but the label: the credential stays as it is, so
   // a passkey whose name no longer fits need not be removed and registered
   // again.
-  const rename = async (passkey: Passkey.AsObject) => {
+  const rename = async (passkey: Passkey) => {
     const name = await prompt('What should this passkey be called?', passkey.name);
     if (name === null || name === passkey.name) {
       return;
@@ -94,7 +94,7 @@ export const Passkeys = observer(function Passkeys() {
     }
   };
 
-  const remove = async (passkey: Passkey.AsObject) => {
+  const remove = async (passkey: Passkey) => {
     const last = (passkeys?.length ?? 0) === 1 && !AppState.info?.authenticatorAppEnabled;
     const warning = last ? ' It is your last one, so you will sign in with your password alone again.' : '';
     // the password, as for adding one: a browser left signed in must not be

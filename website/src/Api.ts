@@ -12,7 +12,7 @@ const transport = createGrpcWebTransport({ baseUrl: backend });
 
 export const grpc = {
   server: createClient(Server, transport),
-  users: new Users(backend),
+  users: createClient(Users, transport),
   devices: new Devices(backend),
   sessions: createClient(Sessions, transport),
   tokens: new Tokens(backend),
@@ -27,7 +27,7 @@ declare global {
 
 const devtools = window.__GRPCWEB_DEVTOOLS__;
 if (devtools) {
-  devtools([grpc.users, grpc.devices, grpc.tokens]);
+  devtools([grpc.devices, grpc.tokens]);
 }
 
 // utils

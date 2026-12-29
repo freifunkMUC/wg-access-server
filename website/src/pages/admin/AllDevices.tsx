@@ -158,7 +158,7 @@ export const AllDevices = observer(function AllDevices() {
   // Deleting a user is more than their devices: the server forgets them, and
   // with that a revocation. The question says so - an admin tidying up
   // somebody they revoked would otherwise let them back in.
-  const deleteUser = async (user: User.AsObject) => {
+  const deleteUser = async (user: User) => {
     const whom = whoIs(user.displayName, user.name);
     const question =
       `Delete ${whom}? Their devices are deleted, they are signed out everywhere and their API tokens are revoked. ` +
@@ -186,7 +186,7 @@ export const AllDevices = observer(function AllDevices() {
   // anything: their devices keep their keys and addresses, so lifting the
   // blocks gives the access back without them setting up a client anew. It
   // also keeps them from signing in until a block is lifted again.
-  const revokeAccess = async (user: User.AsObject) => {
+  const revokeAccess = async (user: User) => {
     const whom = user.displayName || user.name;
     if (
       !(await confirm(
@@ -217,7 +217,7 @@ export const AllDevices = observer(function AllDevices() {
   // resetTwoFactor takes somebody's second factor away, for an admin helping
   // a person whose phone is gone. Their password alone then signs them in, so
   // it is as much trust as handing out a password - and the question says so.
-  const resetTwoFactor = async (user: User.AsObject) => {
+  const resetTwoFactor = async (user: User) => {
     const whom = user.displayName || user.name;
     if (
       !(await confirm(
@@ -1049,7 +1049,7 @@ export function filterDevices(
 // filterUsers keeps the users a search leaves, by what they are called and by
 // the policies they are in - "who is in contractors" is a question an admin
 // asks of this table.
-export function filterUsers(users: User.AsObject[] | null | undefined, query: string): User.AsObject[] {
+export function filterUsers(users: User[] | null | undefined, query: string): User[] {
   if (!users) {
     return [];
   }

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from '@bufbuild/protobuf';
 
 // AppState reads window.matchMedia at module load time; jsdom does not
 // implement it, so stub it before any imports are evaluated.
@@ -48,9 +49,10 @@ import { grpc } from '../../Api';
 import { AppState } from '../../AppState';
 import { toast } from '../../components/Toast';
 import { Device } from '../../sdk/devices_pb';
+import { UserSchema } from '../../sdk/users_pb';
 import { AllDevices, parseRoutes } from './AllDevices';
 
-const listUsers = vi.mocked(grpc.users.listUsers);
+const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
 const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
 const setDeviceRoutes = vi.mocked(grpc.devices.setDeviceRoutes);
 const toastMock = vi.mocked(toast);
@@ -80,7 +82,7 @@ describe('AllDevices routes', () => {
     AppState.clearLoadingError();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     listUsers.mockResolvedValue({
-      items: [{ name: 'alice', displayName: 'Alice', policies: [], twoFactor: false, accessRevoked: false }],
+      items: [create(UserSchema, { name: 'alice', displayName: 'Alice', policies: [], twoFactor: false, accessRevoked: false })],
     });
   });
 

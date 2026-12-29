@@ -29,7 +29,7 @@ vi.mock('../Api', () => ({
       deletePasskey: vi.fn(),
     },
   },
-  toDate: (t: { seconds: number }) => new Date(t.seconds * 1000),
+  toDate: (t: { seconds: bigint }) => new Date(Number(t.seconds) * 1000),
 }));
 
 vi.mock('../components/Present', () => ({ askPassword: vi.fn(), prompt: vi.fn(), present: vi.fn() }));
@@ -43,11 +43,11 @@ import { InfoRes } from '../sdk/server_pb';
 import { Passkey } from '../sdk/users_pb';
 import { Passkeys } from './Passkeys';
 
-const list = vi.mocked(grpc.users.listPasskeys);
-const begin = vi.mocked(grpc.users.beginPasskey);
-const finish = vi.mocked(grpc.users.finishPasskey);
-const renamed = vi.mocked(grpc.users.renamePasskey);
-const remove = vi.mocked(grpc.users.deletePasskey);
+const list = vi.mocked(grpc.users.listPasskeys, { partial: true });
+const begin = vi.mocked(grpc.users.beginPasskey, { partial: true });
+const finish = vi.mocked(grpc.users.finishPasskey, { partial: true });
+const renamed = vi.mocked(grpc.users.renamePasskey, { partial: true });
+const remove = vi.mocked(grpc.users.deletePasskey, { partial: true });
 const asked = vi.mocked(askPassword);
 const askedForName = vi.mocked(prompt);
 const toasted = vi.mocked(toast);
@@ -60,13 +60,13 @@ const options = JSON.stringify({
   },
 });
 
-const aPasskey = (overrides: Partial<Passkey.AsObject> = {}): Passkey.AsObject =>
+const aPasskey = (overrides: Partial<Passkey> = {}): Passkey =>
   ({
     id: 'passkey-1',
     name: 'The key on my keyring',
-    createdAt: { seconds: Math.round(Date.now() / 1000), nanos: 0 },
+    createdAt: { seconds: BigInt(Math.round(Date.now() / 1000)), nanos: 0 },
     ...overrides,
-  }) as Passkey.AsObject;
+  }) as Passkey;
 
 // what the browser would make
 const made = {
@@ -129,7 +129,7 @@ describe('passkeys', () => {
     const sent = finish.mock.calls[0][0];
     expect(sent.name).toBe('The key on my keyring');
     expect(sent.password).toBe('the-password');
-    expect(JSON.parse(sent.credential)).toEqual({
+    expect(JSON.parse(sent.credential!)).toEqual({
       id: 'made-id',
       rawId: 'AQID',
       type: 'public-key',

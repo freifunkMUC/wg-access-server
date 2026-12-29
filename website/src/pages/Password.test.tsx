@@ -38,7 +38,7 @@ import { toast } from '../components/Toast';
 import { InfoRes } from '../sdk/server_pb';
 import { Password } from './Password';
 
-const changePassword = vi.mocked(grpc.users.changePassword);
+const changePassword = vi.mocked(grpc.users.changePassword, { partial: true });
 const toasted = vi.mocked(toast);
 
 // anchored: "New password" is also the start of nothing else, but

@@ -6,6 +6,7 @@ inputs:
       - ../proto/buildinfo.proto
       - ../proto/server.proto
       - ../proto/sessions.proto
+      - ../proto/users.proto
 plugins:
   - local: protoc-gen-es
     out: src/sdk

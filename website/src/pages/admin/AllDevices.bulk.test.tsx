@@ -48,7 +48,7 @@ import { Device } from '../../sdk/devices_pb';
 import { User } from '../../sdk/users_pb';
 import { AllDevices, deviceKey, runAll } from './AllDevices';
 
-const listUsers = vi.mocked(grpc.users.listUsers);
+const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
 const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
 const setDeviceAccess = vi.mocked(grpc.devices.setDeviceAccess);
 const deleteDevice = vi.mocked(grpc.devices.deleteDevice);
@@ -130,7 +130,7 @@ describe('acting on several devices at once', () => {
     AppState.clearLoadingError();
     AppState.setInfo({ isAdmin: true, subject: 'admin' } as never);
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    listUsers.mockResolvedValue({ items: [{ name: 'alice', displayName: 'Alice Example' } as User.AsObject] });
+    listUsers.mockResolvedValue({ items: [{ name: 'alice', displayName: 'Alice Example' } as User] });
     listAllDevices.mockResolvedValue({ items: devices });
     setDeviceAccess.mockResolvedValue(makeDevice());
     deleteDevice.mockResolvedValue({});
@@ -200,8 +200,8 @@ describe('acting on several devices at once', () => {
   it('names whose revoked access unblocking gives back', async () => {
     listUsers.mockResolvedValue({
       items: [
-        { name: 'alice', displayName: 'Alice Example', accessRevoked: false } as User.AsObject,
-        { name: 'bob', displayName: 'Bob Roe', accessRevoked: true } as User.AsObject,
+        { name: 'alice', displayName: 'Alice Example', accessRevoked: false } as User,
+        { name: 'bob', displayName: 'Bob Roe', accessRevoked: true } as User,
       ],
     });
     render(<AllDevices />);

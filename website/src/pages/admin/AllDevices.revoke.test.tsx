@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from '@bufbuild/protobuf';
 
 // AppState reads window.matchMedia at module load time; jsdom does not
 // implement it, so stub it before any imports are evaluated.
@@ -45,14 +46,14 @@ import { AppState } from '../../AppState';
 import { confirm } from '../../components/Present';
 import { toast } from '../../components/Toast';
 import { Device } from '../../sdk/devices_pb';
-import { User } from '../../sdk/users_pb';
+import { User, UserSchema } from '../../sdk/users_pb';
 import { InfoRes } from '../../sdk/server_pb';
 import { AllDevices, count } from './AllDevices';
 
-const listUsers = vi.mocked(grpc.users.listUsers);
+const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
 const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
-const revokeAccess = vi.mocked(grpc.users.revokeAccess);
-const deleteUser = vi.mocked(grpc.users.deleteUser);
+const revokeAccess = vi.mocked(grpc.users.revokeAccess, { partial: true });
+const deleteUser = vi.mocked(grpc.users.deleteUser, { partial: true });
 const asked = vi.mocked(confirm);
 const toasted = vi.mocked(toast);
 
@@ -60,7 +61,7 @@ const alice = {
   name: 'alice',
   displayName: 'Alice Example',
   policies: ['staff'],
-} as User.AsObject;
+} as User;
 
 const device = {
   name: 'laptop',
@@ -200,13 +201,13 @@ describe('revoking somebody"s access', () => {
     listUsers.mockResolvedValue({
       items: [
         alice,
-        {
+        create(UserSchema, {
           name: 'admin',
           displayName: 'The Admin',
           policies: [],
           twoFactor: false,
           accessRevoked: false,
-        } as User.AsObject,
+        }),
       ],
     });
     render(<AllDevices />);

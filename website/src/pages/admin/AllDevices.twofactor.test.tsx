@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from '@bufbuild/protobuf';
 
 vi.hoisted(() => {
   Object.defineProperty(window, 'matchMedia', {
@@ -42,29 +43,29 @@ import { grpc } from '../../Api';
 import { AppState } from '../../AppState';
 import { confirm } from '../../components/Present';
 import { toast } from '../../components/Toast';
-import { User } from '../../sdk/users_pb';
+import { UserSchema } from '../../sdk/users_pb';
 import { AllDevices } from './AllDevices';
 
-const listUsers = vi.mocked(grpc.users.listUsers);
+const listUsers = vi.mocked(grpc.users.listUsers, { partial: true });
 const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
-const resetTwoFactor = vi.mocked(grpc.users.resetTwoFactor);
+const resetTwoFactor = vi.mocked(grpc.users.resetTwoFactor, { partial: true });
 const asked = vi.mocked(confirm);
 const toasted = vi.mocked(toast);
 
-const withTwoFactor = {
+const withTwoFactor = create(UserSchema, {
   name: 'alice',
   displayName: 'Alice Example',
   policies: [],
   twoFactor: true,
   accessRevoked: false,
-} as User.AsObject;
-const without = {
+});
+const without = create(UserSchema, {
   name: 'bob',
   displayName: 'Bob Roe',
   policies: [],
   twoFactor: false,
   accessRevoked: false,
-} as User.AsObject;
+});
 
 const rowOf = (name: string) => {
   const row = screen.getAllByRole('row').find((r) => within(r).queryByText(name));
