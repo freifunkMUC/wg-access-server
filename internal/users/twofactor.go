@@ -157,7 +157,11 @@ func (t *TwoFactor) Confirm(subject string, code string) ([]string, error) {
 	if user.TotpSecret == "" {
 		return nil, ErrNoTwoFactor
 	}
-	if !CheckTOTP(user.TotpSecret, code, t.now()) {
+	// The step is remembered as for a sign-in: the code that turns the
+	// second factor on was typed where somebody may have seen it, and must
+	// not sign anybody in afterwards.
+	step, ok := CheckTOTPStep(user.TotpSecret, code, t.now())
+	if !ok {
 		return nil, ErrWrongCode
 	}
 
@@ -171,6 +175,7 @@ func (t *TwoFactor) Confirm(subject string, code string) ([]string, error) {
 		Secret:    user.TotpSecret,
 		EnabledAt: &enabled,
 		Recovery:  strings.Join(hashes, ","),
+		LastStep:  step,
 	}); err != nil {
 		return nil, fmt.Errorf("failed to store the second factor: %w", err)
 	}

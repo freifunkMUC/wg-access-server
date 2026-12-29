@@ -73,8 +73,16 @@ func TestEnrollingAndSigningInWithACode(t *testing.T) {
 		t.Fatal("the second factor is not on after confirming it")
 	}
 
-	// the code from the app signs in
-	if !tf.Check("alice", code) {
+	// the next code from the app signs in; the one that turned it on was
+	// typed into a page and is used up
+	if tf.Check("alice", code) {
+		t.Error("the code that turned the second factor on signed in afterwards")
+	}
+	next, err := TOTPCode(secret, time.Now().Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tf.Check("alice", next) {
 		t.Error("the code from the app was refused")
 	}
 	if tf.Check("alice", "000000") {
@@ -105,14 +113,25 @@ func TestACodeSignsInOnlyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := TOTPCode(secret, time.Now())
+	// enrolled a minute ago, with the code of that moment
+	now := time.Now()
+	tf.now = func() time.Time { return now.Add(-time.Minute) }
+	enrolled, err := TOTPCode(secret, now.Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tf.Confirm("alice", code); err != nil {
+	if _, err := tf.Confirm("alice", enrolled); err != nil {
 		t.Fatal(err)
 	}
+	if tf.Check("alice", enrolled) {
+		t.Error("the code that turned the second factor on signed in afterwards")
+	}
+	tf.now = func() time.Time { return now }
 
+	code, err := TOTPCode(secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !tf.Check("alice", code) {
 		t.Fatal("the code from the app was refused")
 	}
@@ -122,7 +141,7 @@ func TestACodeSignsInOnlyOnce(t *testing.T) {
 
 	// ... and the step before it, which the clock skew window would
 	// otherwise still take
-	earlier, err := TOTPCode(secret, time.Now().Add(-30*time.Second))
+	earlier, err := TOTPCode(secret, now.Add(-30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +150,7 @@ func TestACodeSignsInOnlyOnce(t *testing.T) {
 	}
 
 	// the next one works, or nobody could ever sign in again
-	next, err := TOTPCode(secret, time.Now().Add(30*time.Second))
+	next, err := TOTPCode(secret, now.Add(30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,8 +294,9 @@ func TestReplacingTheCodesLeavesTheAppAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// sign in with a code from the app first, so there is a last step to keep
-	code, err := TOTPCode(before.TotpSecret, time.Now())
+	// sign in with a code from the app first, so there is a last step to
+	// keep - the next one, the current one turned the second factor on
+	code, err := TOTPCode(before.TotpSecret, time.Now().Add(30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
