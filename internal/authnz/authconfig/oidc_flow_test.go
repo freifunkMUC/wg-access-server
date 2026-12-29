@@ -43,6 +43,10 @@ type fakeIDP struct {
 	tokenFails bool
 	// discoveryDown makes the discovery document unavailable
 	discoveryDown bool
+	// userInfo is what the UserInfo endpoint answers
+	userInfo map[string]interface{}
+	// noIDToken leaves the ID token out of the token response
+	noIDToken bool
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
@@ -111,14 +115,21 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 		for name, value := range idp.extraClaims {
 			claims[name] = value
 		}
-		idToken := idp.signIDToken(t, claims)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		response := map[string]interface{}{
 			"access_token": "test-access-token",
 			"token_type":   "Bearer",
 			"expires_in":   3600,
-			"id_token":     idToken,
-		})
+		}
+		if !idp.noIDToken {
+			response["id_token"] = idp.signIDToken(t, claims)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(response)
+	})
+
+	handler.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(idp.userInfo)
 	})
 
 	return idp

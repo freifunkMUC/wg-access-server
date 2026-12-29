@@ -2,6 +2,8 @@ package authconfig
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -260,6 +262,10 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 				signInFailed(w, fmt.Errorf("unable to get UserInfo: %w", err))
 				return
 			}
+			if err := checkIDTokenSubject(oauth2Token, info.Subject); err != nil {
+				signInFailed(w, err)
+				return
+			}
 
 			// Dump the claims
 			err = info.Claims(&oidcClaims)
@@ -331,10 +337,8 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 		}
 
 		// Build the authnz Identity for the user, they are now considered logged in
-		var subject string
-		if sub, ok := oidcClaims["sub"].(string); ok {
-			subject = sub
-		} else {
+		subject, _ := oidcClaims["sub"].(string)
+		if subject == "" {
 			signInFailed(w, errors.New("no 'sub' claim returned from authorization provider"))
 			return
 		}
@@ -359,6 +363,33 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 
 		runtime.Done(w, r)
 	}
+}
+
+// checkIDTokenSubject holds the UserInfo response against the ID token, when
+// there is one (OpenID Connect Core 5.3.2). The token came straight from the
+// token endpoint, so only its payload is read and not the signature, which
+// keeps providers working whose signature cannot be verified here (HS256).
+func checkIDTokenSubject(token *oauth2.Token, subject string) error {
+	raw, _ := token.Extra("id_token").(string)
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 {
+		// none, or an encrypted one
+		return nil
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return fmt.Errorf("unable to decode the ID token: %w", err)
+	}
+	var claims struct {
+		Subject string `json:"sub"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return fmt.Errorf("unable to read the ID token: %w", err)
+	}
+	if claims.Subject != subject {
+		return errors.New("the UserInfo response and the ID token name different subjects")
+	}
+	return nil
 }
 
 // nameClaims are the claims somebody's display name is taken from, best
