@@ -87,8 +87,8 @@ func (c *AuthConfig) Validate() error {
 			return fmt.Errorf("%s share the name %q: their users could not be told apart, give each provider its own", strings.Join(where, " and "), name)
 		}
 	}
-	if name, ok := c.FormerlyUnnamedProvider(); ok {
-		logrus.Warnf("An identity provider has no 'name' and is called %q. Set that name in the configuration: changing it later makes its users somebody of another provider", name)
+	if name, written, ok := c.formerlyUnnamedProvider(); ok && !written {
+		logrus.Warnf("An identity provider has no 'name' and is called %q. Set exactly that name in the configuration: sessions and API tokens from v1.6.0 and before keep working under it, and any other name makes its users somebody of another provider", name)
 	}
 	return nil
 }
@@ -146,28 +146,46 @@ func (c *AuthConfig) IdentityProviderNames() map[string]bool {
 	return names
 }
 
-// FormerlyUnnamedProvider returns the name of the one identity provider that
-// has none in the configuration, and so runs under a default. Its users were
-// stored with an empty provider name before the defaults existed: sessions
-// and API tokens from then still say "", and mean this provider. With several
-// such providers nobody can tell which one "" was, and there is no answer.
+// FormerlyUnnamedProvider returns the name of the one identity provider
+// whose users were stored with an empty provider name before the defaults
+// existed: sessions and API tokens from then still say "", and mean this
+// provider. That is one without a name in the configuration, which runs under
+// its default - and still one whose name is that default written out, which
+// is what the start-up warning asks for. With several such providers nobody
+// can tell which one "" was, and there is no answer.
 func (c *AuthConfig) FormerlyUnnamedProvider() (string, bool) {
-	var unnamed []string
-	if c.OIDC != nil && c.OIDC.Name == "" {
-		unnamed = append(unnamed, c.OIDC.name())
+	name, _, ok := c.formerlyUnnamedProvider()
+	return name, ok
+}
+
+// formerlyUnnamedProvider also says whether the name is written in the
+// configuration by now.
+func (c *AuthConfig) formerlyUnnamedProvider() (name string, written bool, ok bool) {
+	type candidate struct {
+		name    string
+		written bool
 	}
-	if c.Gitlab != nil && c.Gitlab.Name == "" {
-		unnamed = append(unnamed, c.Gitlab.name(""))
-	}
-	for key, provider := range c.Multiple {
-		if provider != nil && provider.Gitlab != nil && provider.Gitlab.Name == "" {
-			unnamed = append(unnamed, provider.Gitlab.name(key))
+	var candidates []candidate
+	add := func(configured, byDefault string) {
+		if configured == "" || configured == byDefault {
+			candidates = append(candidates, candidate{name: byDefault, written: configured != ""})
 		}
 	}
-	if len(unnamed) != 1 {
-		return "", false
+	if c.OIDC != nil {
+		add(c.OIDC.Name, DefaultOIDCName)
 	}
-	return unnamed[0], true
+	if c.Gitlab != nil {
+		add(c.Gitlab.Name, DefaultGitlabName)
+	}
+	for key, provider := range c.Multiple {
+		if provider != nil && provider.Gitlab != nil {
+			add(provider.Gitlab.Name, key)
+		}
+	}
+	if len(candidates) != 1 {
+		return "", false, false
+	}
+	return candidates[0].name, candidates[0].written, true
 }
 
 // PolicyNames returns the access policies the rules of each provider name,

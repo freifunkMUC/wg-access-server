@@ -3,6 +3,7 @@ package authconfig
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -72,9 +73,16 @@ var (
 	// Three of them wait 30 seconds at the longest delay, which is as long as
 	// the account's owner is held up by somebody at their own address.
 	maxChecksPerTurn = 3
-	// maxChecksPerClient is the same for one client address over all
-	// usernames, which never queue behind each other.
+	// maxChecksPerClient is how many requests of one client address, over
+	// all usernames, may be at their password check at once: computing the
+	// hash or waiting for a processor to do it.
 	maxChecksPerClient = 8
+	// maxWaitingPerClient is how many requests of one client address may be
+	// held back at once: in the delay after failed attempts, or queued
+	// behind such a request. They are counted apart, so that guesses being
+	// delayed do not keep out somebody at the same address - behind one
+	// proxy or one NAT that is everybody - who has nothing to wait for.
+	maxWaitingPerClient = 16
 	// maxChecks bounds the requests waiting in the whole process, and with
 	// them the memory their forms take.
 	maxChecks = 256
@@ -105,6 +113,9 @@ var (
 	// errTooManyChecks: too many requests were waiting already, or this one
 	// waited too long. The password was not checked.
 	errTooManyChecks = errors.New("too many sign-in attempts at once")
+	// errTooManyFromClient is errTooManyChecks for the limits of one client
+	// address, which a reverse proxy that is not listed runs into for all.
+	errTooManyFromClient = fmt.Errorf("%w from one address", errTooManyChecks)
 )
 
 // maxUsernameLength is longer than any username worth configuring. A longer
@@ -138,15 +149,20 @@ type loginThrottle struct {
 	// turns holds an entry per username and client address with a password
 	// check running or queued. Guarded by mu.
 	turns map[turnKey]*turn
-	// clients counts the same requests per client address, checks all of
-	// them. Guarded by mu.
+	// clients counts, per client address, the requests at their password
+	// check, waiting those that are held back; checks is all of them.
+	// Guarded by mu.
 	clients map[string]int
+	waiting map[string]int
 	checks  int
 
 	// refused counts the requests refused since the last log line about
 	// them. Guarded by mu.
 	refused       int
 	refusedLogged time.Time
+	// clientLimitLogged is when the hint about trustedProxies was last
+	// logged. Guarded by mu.
+	clientLimitLogged time.Time
 }
 
 type turnKey struct{ username, client string }
@@ -164,7 +180,7 @@ func newLoginThrottle() *loginThrottle {
 		logrus.Error(err)
 		cache = nil
 	}
-	return &loginThrottle{cache: cache, secondFactor: map[string]*attempts{}, turns: map[turnKey]*turn{}, clients: map[string]int{}}
+	return &loginThrottle{cache: cache, secondFactor: map[string]*attempts{}, turns: map[turnKey]*turn{}, clients: map[string]int{}, waiting: map[string]int{}}
 }
 
 // checkPassword runs verify for username once it is this request's turn and
@@ -183,20 +199,27 @@ func (t *loginThrottle) checkPassword(ctx context.Context, username, remoteAddr 
 		return errTooManyChecks
 	}
 
-	release, err := t.takeTurn(waiting, turnKey{username, clientKey(remoteAddr)})
+	place, err := t.takeTurn(waiting, turnKey{username, clientKey(remoteAddr)})
 	if errors.Is(err, errTooManyChecks) {
 		t.logRefused(username, remoteAddr)
+		if errors.Is(err, errTooManyFromClient) {
+			t.logClientLimit(remoteAddr)
+		}
 		return false, err
 	}
 	if err != nil {
 		return false, gaveUp()
 	}
 	// the failure has to be counted before the next request gets its turn
-	defer release()
+	defer place.release()
 
+	if t.delay(username) > 0 {
+		place.heldBack()
+	}
 	if !t.wait(waiting, username) {
 		return false, gaveUp()
 	}
+	place.atTheCheck()
 
 	select {
 	case passwordChecks <- struct{}{}:
@@ -210,47 +233,96 @@ func (t *loginThrottle) checkPassword(ctx context.Context, username, remoteAddr 
 	return ok, nil
 }
 
+// place is what one request holds in the throttle: its turn for a username
+// and client address, and one of that address's places - among the requests
+// held back, or among those at their password check.
+type place struct {
+	throttle *loginThrottle
+	key      turnKey
+	entry    *turn
+	// waiting says which of the two it is counted in. Guarded by throttle.mu.
+	waiting bool
+}
+
 // takeTurn waits until no other request of this username and client address
 // is being checked. It refuses with errTooManyChecks when enough of them are
 // waiting already, and returns the context's error when that ends first.
-func (t *loginThrottle) takeTurn(ctx context.Context, key turnKey) (release func(), err error) {
+func (t *loginThrottle) takeTurn(ctx context.Context, key turnKey) (*place, error) {
 	t.mu.Lock()
 	entry, found := t.turns[key]
-	if (found && entry.users >= maxChecksPerTurn) || t.clients[key.client] >= maxChecksPerClient || t.checks >= maxChecks {
+	// behind another request, or with a delay to sit out
+	waits := found || t.failuresLocked(key.username) > 0
+	if (found && entry.users >= maxChecksPerTurn) || t.checks >= maxChecks {
 		t.mu.Unlock()
 		return nil, errTooManyChecks
+	}
+	if (waits && t.waiting[key.client] >= maxWaitingPerClient) || (!waits && t.clients[key.client] >= maxChecksPerClient) {
+		t.mu.Unlock()
+		return nil, errTooManyFromClient
 	}
 	if !found {
 		entry = &turn{busy: make(chan struct{}, 1)}
 		t.turns[key] = entry
 	}
 	entry.users++
-	t.clients[key.client]++
 	t.checks++
+	p := &place{throttle: t, key: key, entry: entry, waiting: waits}
+	p.count(1)
 	t.mu.Unlock()
-
-	leave := func() {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		if entry.users--; entry.users == 0 {
-			delete(t.turns, key)
-		}
-		if t.clients[key.client]--; t.clients[key.client] == 0 {
-			delete(t.clients, key.client)
-		}
-		t.checks--
-	}
 
 	select {
 	case entry.busy <- struct{}{}:
-		return func() {
-			<-entry.busy
-			leave()
-		}, nil
+		return p, nil
 	case <-ctx.Done():
-		leave()
+		p.leave()
 		return nil, ctx.Err()
 	}
+}
+
+// count adds to the counter of the client address this place is counted in.
+// The caller holds throttle.mu.
+func (p *place) count(n int) {
+	counter := p.throttle.clients
+	if p.waiting {
+		counter = p.throttle.waiting
+	}
+	if counter[p.key.client] += n; counter[p.key.client] == 0 {
+		delete(counter, p.key.client)
+	}
+}
+
+// heldBack and atTheCheck move the place between the two counters. Neither
+// refuses: the request is in already, and both counters stay bounded by what
+// was let in.
+func (p *place) heldBack()   { p.move(true) }
+func (p *place) atTheCheck() { p.move(false) }
+
+func (p *place) move(waiting bool) {
+	p.throttle.mu.Lock()
+	defer p.throttle.mu.Unlock()
+	if p.waiting == waiting {
+		return
+	}
+	p.count(-1)
+	p.waiting = waiting
+	p.count(1)
+}
+
+// release ends the turn and gives the place back.
+func (p *place) release() {
+	<-p.entry.busy
+	p.leave()
+}
+
+func (p *place) leave() {
+	t := p.throttle
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if p.entry.users--; p.entry.users == 0 {
+		delete(t.turns, p.key)
+	}
+	p.count(-1)
+	t.checks--
 }
 
 // logRefused says that requests are being refused, once in a while and with
@@ -266,6 +338,20 @@ func (t *loginThrottle) logRefused(username, remoteAddr string) {
 		t.refused, username, remoteAddr)
 	t.refused = 0
 	t.refusedLogged = time.Now()
+}
+
+// logClientLimit says, once in a while, what to do when one address sends
+// more than one client would: usually it is a reverse proxy that is not
+// listed, and all of its clients are taken for one.
+func (t *loginThrottle) logClientLimit(remoteAddr string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if time.Since(t.clientLimitLogged) < refusedLogInterval {
+		return
+	}
+	t.clientLimitLogged = time.Now()
+	logrus.Warnf("Login attempts from %s are being refused: too many at once from this one address. If that is a reverse proxy, list it under trustedProxies - otherwise all of its clients count as one",
+		remoteAddr)
 }
 
 // clientKey is what one client is taken to be: its IPv4 address, or its IPv6
@@ -346,11 +432,16 @@ func (t *loginThrottle) delay(username string) time.Duration {
 }
 
 func (t *loginThrottle) failures(username string) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.failuresLocked(username)
+}
+
+// failuresLocked is failures for a caller that holds mu.
+func (t *loginThrottle) failuresLocked(username string) int {
 	if t.cache == nil {
 		return 0
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	record, found := t.cache.Get(username)
 	if !found {
 		return 0

@@ -49,11 +49,11 @@ func TestParallelLoginsAreDelayedLikeSequentialOnes(t *testing.T) {
 
 func TestOtherClientsDoNotQueue(t *testing.T) {
 	throttle := newLoginThrottle()
-	release, err := throttle.takeTurn(context.Background(), turnKey{"alice", clientKey("192.0.2.1:1000")})
+	turn, err := throttle.takeTurn(context.Background(), turnKey{"alice", clientKey("192.0.2.1:1000")})
 	if err != nil {
 		t.Fatal("no turn for the first request")
 	}
-	defer release()
+	defer turn.release()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -65,7 +65,7 @@ func TestOtherClientsDoNotQueue(t *testing.T) {
 
 func TestClientGivingUpWhileQueued(t *testing.T) {
 	throttle := newLoginThrottle()
-	release, _ := throttle.takeTurn(context.Background(), turnKey{"alice", clientKey("192.0.2.1:1")})
+	turn, _ := throttle.takeTurn(context.Background(), turnKey{"alice", clientKey("192.0.2.1:1")})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -77,9 +77,9 @@ func TestClientGivingUpWhileQueued(t *testing.T) {
 		t.Errorf("an abandoned request reports %v, want %v", err, errGivenUp)
 	}
 
-	release()
-	if len(throttle.turns) != 0 || len(throttle.clients) != 0 || throttle.checks != 0 {
-		t.Errorf("left behind: %d queue entries, %d clients, %d checks", len(throttle.turns), len(throttle.clients), throttle.checks)
+	turn.release()
+	if len(throttle.turns) != 0 || len(throttle.clients)+len(throttle.waiting) != 0 || throttle.checks != 0 {
+		t.Errorf("left behind: %d queue entries, %d clients, %d checks", len(throttle.turns), len(throttle.clients)+len(throttle.waiting), throttle.checks)
 	}
 }
 

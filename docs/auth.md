@@ -267,7 +267,9 @@ Somebody signed in that way can now set their own instead, under *Account settin
 - Changing it **ends every other session** of that person **and revokes their API tokens**.
   Whoever knew the old password may be holding a session, or have made a token with it.
   A sign-in with the old password that is under way at that moment, or still waiting for its second
-  factor, gets no session either and is asked to sign in again.
+  factor, gets no session either and is asked to sign in again. For the second factor that is
+  looked at before the code, so a code or recovery code is not used up by it. A second step whose
+  password was given to v1.6.0, during an upgrade, is completed as that version would have.
 - It is stored as **bcrypt**, which salts every hash itself: the salt is part of the stored string,
   so the same password set by two people does not look the same, and one precomputed set of hashes
   cannot be tried against the whole table. The configured entries are whatever an admin wrote -
@@ -486,7 +488,10 @@ a warning in the log naming both providers.
   every `gitlab` provider without a name stored their users with no provider at all, which this
   check cannot tell from "unknown". Their users are recorded under the default at their next
   sign-in, and their sessions and API tokens keep working as long as only one provider is without a
-  name. Write the default into the configuration as its `name`, so that it stays.
+  name. Write the default into the configuration as its `name`, so that it stays - exactly the
+  default: under it the sessions and API tokens from before keep working, as long as it is the only
+  provider that has no name or its default as name. Under any other name they are refused, and the
+  API tokens have to be made again.
 
 ### How long access outlasts a removal
 
@@ -613,12 +618,19 @@ proxy's address and therefore one queue, so that somebody sending many requests 
 everybody else signing in with it. The same holds for everybody behind one NAT address and for one IPv6
 /64 - which, with the default `vpn.cidrv6`, is all VPN clients reaching the web UI over IPv6.
 
-The queues are short. Three requests for one username from one client address are let in, eight from one
-client address over all usernames and 256 in total; a request waits a minute at most. One beyond that is
+The queues are short. Three requests for one username from one client address are let in. Over all
+usernames, one client address may have eight requests at their password check and sixteen that are held
+back - sitting in the delay after failed attempts, or queued behind such a request. The two are counted
+apart, so that guesses being delayed do not keep out somebody at the same address who has nothing to
+wait for. In total 256 requests are let in, and one waits a minute at most. One beyond that is
 answered with `429 Too Many Requests` and a `Retry-After` header **without its password being checked**:
 it is not a failed attempt, costs nobody a guess and does not lengthen the delay. Somebody sharing an
 address with a person sending such requests can therefore be asked to try again, or wait up to half a
 minute, but no longer. A request whose client has gone away is dropped from the queue unchecked.
+
+When requests are refused because of the limits of one address, the log says so, at most once a minute,
+and names `trustedProxies`: an address that sends that much is usually a reverse proxy that is not
+listed there, so that all of its clients are taken for one.
 
 The second step is different: after 10 wrong codes or passkeys it is refused for 15 minutes after the
 last wrong one, and the right password does not give the attempts back. A delay alone is not enough
