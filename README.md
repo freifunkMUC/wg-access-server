@@ -356,10 +356,10 @@ images to `screenshots/`. It needs Go and leaves nothing running.
 
 ### The API:
 
-The web UI talks to the server over [gRPC-Web](https://github.com/grpc/grpc-web). The API is
-served under `/api` by [connectrpc](https://connectrpc.com), which speaks gRPC-Web itself, as well
-as its own [Connect protocol](https://connectrpc.com/docs/protocol). The latter is plain HTTP and
-JSON, so with a session - here from the admin password - a request can be sent with curl:
+The API is served under `/api` by [connectrpc](https://connectrpc.com). The web UI uses its
+[Connect protocol](https://connectrpc.com/docs/protocol), which is plain HTTP and JSON, so with a
+session - here from the admin password - a request can be sent with curl. Clients that speak
+[gRPC-Web](https://github.com/grpc/grpc-web) work as well.
 
 ```sh
 curl -c cookies -d username=admin -d password=<password> https://localhost:8443/signin/simpleauth

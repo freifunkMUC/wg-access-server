@@ -1,7 +1,7 @@
 import { create } from '@bufbuild/protobuf';
 import { Timestamp, timestampDate, TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { createClient } from '@connectrpc/connect';
-import { createGrpcWebTransport } from '@connectrpc/connect-web';
+import { createConnectTransport } from '@connectrpc/connect-web';
 import { Devices } from './sdk/devices_pb';
 import { Server } from './sdk/server_pb';
 import { Sessions } from './sdk/sessions_pb';
@@ -10,7 +10,7 @@ import { Users } from './sdk/users_pb';
 
 const backend = window.location.origin + '/api';
 
-const transport = createGrpcWebTransport({ baseUrl: backend });
+const transport = createConnectTransport({ baseUrl: backend });
 
 export const grpc = {
   server: createClient(Server, transport),
