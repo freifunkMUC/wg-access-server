@@ -230,6 +230,9 @@ Somebody signed in that way can now set their own instead, under *Account settin
 - What they set is kept as a bcrypt hash in the `users` table, together with the configured entry it
   was set against. While that entry is unchanged, their password is the one that counts and the
   configured one stops working.
+- While the database cannot be read, nobody listed in the config file signs in with a password and
+  no action that asks for one goes through: the server cannot tell whether the configured password
+  is still the one that counts, and does not guess.
 - **An admin editing the entry in the config file takes it back**: the stored password was set
   against an entry that is no longer there, so it is ignored and the configured password counts
   again. That is how a password is reset - there is no other way in, by design.

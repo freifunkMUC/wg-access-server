@@ -163,7 +163,16 @@ func checkCreds(users []string, username string, password string, stored *Provid
 			if u != username {
 				continue
 			}
-			if hash, from := passwordOf(stored, username); hash != "" && SameEntry(from, configured) {
+			hash, from, err := passwordOf(stored, username)
+			if err != nil {
+				// Not the configured entry instead: it may be the password
+				// this user replaced. Nobody's password is right until the
+				// storage says which one counts.
+				logrus.Error(fmt.Errorf("failed to read the password of %q, refusing the sign-in: %w", username, err))
+				checkhtpasswd(dummyHash, password)
+				return false
+			}
+			if hash != "" && SameEntry(from, configured) {
 				return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 			}
 			return checkhtpasswd(configured, password)
@@ -178,9 +187,9 @@ func checkCreds(users []string, username string, password string, stored *Provid
 // ProviderRuntime is named here rather than imported into every caller.
 type ProviderRuntime = authruntime.ProviderRuntime
 
-func passwordOf(runtime *ProviderRuntime, subject string) (string, string) {
+func passwordOf(runtime *ProviderRuntime, subject string) (string, string, error) {
 	if runtime == nil {
-		return "", ""
+		return "", "", nil
 	}
 	return runtime.Password(subject)
 }

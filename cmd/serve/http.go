@@ -95,18 +95,22 @@ func twoFactorIssuer(conf *config.AppConfig) string {
 }
 
 // storedPasswords lets the built-in providers check a password a user set for
-// themselves. A user who never signed in, or a storage that cannot be read,
-// simply has none - the configured entry then decides, as it did before.
+// themselves. A user who never signed in simply has none - the configured
+// entry then decides. A storage that cannot be read is not that case: the
+// configured entry may be the very password somebody replaced.
 type storedPasswords struct {
 	storage storage.Storage
 }
 
-func (s storedPasswords) UserPassword(subject string) (string, string) {
+func (s storedPasswords) UserPassword(subject string) (string, string, error) {
 	user, err := s.storage.GetUser(subject)
-	if err != nil || user == nil {
-		return "", ""
+	if errors.Is(err, storage.ErrUserNotFound) || (err == nil && user == nil) {
+		return "", "", nil
 	}
-	return user.PasswordHash, user.PasswordFrom
+	if err != nil {
+		return "", "", err
+	}
+	return user.PasswordHash, user.PasswordFrom, nil
 }
 
 func recordLogin(storageBackend storage.Storage, deviceManager *devices.DeviceManager) func(*authsession.Identity) {

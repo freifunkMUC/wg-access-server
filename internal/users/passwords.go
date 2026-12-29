@@ -131,11 +131,17 @@ func (p *Passwords) Verify(subject string, password string) error {
 	if !listed {
 		return ErrNoPasswordHere
 	}
+	// First, and an error of its own: a storage that cannot be read must
+	// neither use up an attempt nor let the configured entry decide, which
+	// may be the password this user replaced.
+	stored, from, err := p.stored(subject)
+	if err != nil {
+		return fmt.Errorf("failed to read the stored password: %w", err)
+	}
 	if !p.attempt(subject) {
 		return ErrTooManyAttempts
 	}
 
-	stored, from := p.stored(subject)
 	ok := false
 	if stored != "" && p.sameEntry(from, entry) {
 		ok = bcrypt.CompareHashAndPassword([]byte(stored), []byte(password)) == nil
@@ -173,13 +179,15 @@ func (p *Passwords) Change(subject string, current string, next string) error {
 	return nil
 }
 
-func (p *Passwords) stored(subject string) (string, string) {
+func (p *Passwords) stored(subject string) (string, string, error) {
 	user, err := p.storage.GetUser(subject)
-	if err != nil || user == nil {
-		// Nobody has signed in as them, or the storage cannot say. Either way
-		// the configured entry is what counts, which is what a user without a
-		// password of their own has.
-		return "", ""
+	if errors.Is(err, storage.ErrUserNotFound) || (err == nil && user == nil) {
+		// Nobody has signed in as them: the configured entry is what counts,
+		// which is what a user without a password of their own has.
+		return "", "", nil
 	}
-	return user.PasswordHash, user.PasswordFrom
+	if err != nil {
+		return "", "", err
+	}
+	return user.PasswordHash, user.PasswordFrom, nil
 }

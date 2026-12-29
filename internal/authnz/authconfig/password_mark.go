@@ -16,9 +16,13 @@ const passwordChangedText = "The password of this account was changed just now. 
 
 // passwordMark changes whenever the password a user set for themselves does.
 // It is a hash of the stored hash, which is salted: it may travel in the
-// cookie of a pending login and tells nothing about the password.
+// cookie of a pending login and tells nothing about the password. It is empty
+// when the storage cannot say, and an empty mark never compares as unchanged.
 func passwordMark(runtime *ProviderRuntime, subject string) string {
-	hash, from := passwordOf(runtime, subject)
+	hash, from, err := passwordOf(runtime, subject)
+	if err != nil {
+		return ""
+	}
 	sum := sha256.Sum256([]byte(hash + "\x00" + from))
 	return hex.EncodeToString(sum[:])
 }
@@ -30,7 +34,7 @@ func passwordMark(runtime *ProviderRuntime, subject string) string {
 // the session exists leaves no gap: either the change still finds the session
 // and ends it, or the change is already visible here.
 func passwordChangedSince(w http.ResponseWriter, r *http.Request, runtime *ProviderRuntime, session *authsession.AuthSession, mark string) bool {
-	if passwordMark(runtime, session.Identity.Subject) == mark {
+	if now := passwordMark(runtime, session.Identity.Subject); now != "" && now == mark {
 		return false
 	}
 	logrus.Warnf("Refused login for user '%s': the password was changed while they signed in (remote address: %s)",

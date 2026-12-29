@@ -1,8 +1,12 @@
 package authconfig
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gorilla/sessions"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authruntime"
@@ -12,9 +16,9 @@ import (
 // password and the configured entry it was set against.
 type storedPasswords map[string][2]string
 
-func (s storedPasswords) UserPassword(subject string) (string, string) {
+func (s storedPasswords) UserPassword(subject string) (string, string, error) {
 	entry := s[subject]
-	return entry[0], entry[1]
+	return entry[0], entry[1], nil
 }
 
 func runtimeWith(passwords storedPasswords) *authruntime.ProviderRuntime {
@@ -167,5 +171,38 @@ func TestAStoredPasswordOutlivesANewHashOfTheSameConfiguredPassword(t *testing.T
 	written := testHash(t, "the-configured-one")
 	if checkCreds([]string{"admin:" + written}, "admin", "what-the-admin-chose", runtime) {
 		t.Error("a stored password survived an entry that an admin rewrote")
+	}
+}
+
+// unreadablePasswords is a storage that does not answer.
+type unreadablePasswords struct{}
+
+func (unreadablePasswords) UserPassword(string) (string, string, error) {
+	return "", "", errors.New("database unreachable")
+}
+
+// A storage that cannot be read is not a user without a password of their
+// own. Taking it for one let the configured password in again - the one the
+// user replaced - for as long as the failure lasted.
+func TestAnUnreadableStoredPasswordDoesNotBringTheConfiguredOneBack(t *testing.T) {
+	users := []string{"alice:" + testHash(t, testPassword)}
+	runtime := runtimeWith(nil)
+	runtime.UsePasswords(unreadablePasswords{})
+
+	if checkCreds(users, "alice", testPassword, runtime) {
+		t.Error("the configured password signs in while the stored one cannot be read")
+	}
+	if mark := passwordMark(runtime, "alice"); mark != "" {
+		t.Errorf("an unreadable password has the mark %q, want none", mark)
+	}
+
+	// and a sign-in whose second look fails does not stand either
+	runtime = authruntime.NewProviderRuntime(sessions.NewCookieStore([]byte("0123456789abcdef0123456789abcdef")), testSessions())
+	runtime.UsePasswords(unreadablePasswords{})
+	session := sessionFor("alice")
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, postURL, nil)
+	if !passwordChangedSince(recorder, request, runtime, session, "") {
+		t.Error("a sign-in stands although the password could not be read again")
 	}
 }

@@ -22,14 +22,14 @@ type changingPassword struct {
 	reads       int
 }
 
-func (c *changingPassword) UserPassword(string) (string, string) {
+func (c *changingPassword) UserPassword(string) (string, string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	hash := c.hash
 	if c.reads++; c.reads == c.changeAfter {
 		c.hash = c.next
 	}
-	return hash, c.from
+	return hash, c.from, nil
 }
 
 func overlapRuntime(t *testing.T, changeAfter int) (*ProviderRuntime, *websessions.Manager, []string, *changingPassword) {

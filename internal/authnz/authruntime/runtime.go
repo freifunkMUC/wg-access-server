@@ -34,8 +34,9 @@ type ProviderBranding struct {
 type Passwords interface {
 	// UserPassword returns the stored bcrypt hash and the configured entry
 	// that was in effect when it was set. Both empty means the user has set
-	// no password of their own - which is the normal case.
-	UserPassword(subject string) (hash string, from string)
+	// no password of their own - which is the normal case. An error means
+	// that this could not be found out, which is not the same.
+	UserPassword(subject string) (hash string, from string, err error)
 }
 
 // TwoFactor is the second factor of the built-in sign-in. Nil when nothing
@@ -95,9 +96,9 @@ func (p *ProviderRuntime) UsePasswords(passwords Passwords) {
 
 // Password returns the stored password of a user and the configured entry it
 // was set against. Without a store, nobody has one.
-func (p *ProviderRuntime) Password(subject string) (hash string, from string) {
+func (p *ProviderRuntime) Password(subject string) (hash string, from string, err error) {
 	if p.passwords == nil {
-		return "", ""
+		return "", "", nil
 	}
 	return p.passwords.UserPassword(subject)
 }
