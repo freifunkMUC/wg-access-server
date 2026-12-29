@@ -271,7 +271,7 @@ func (p *Passkeys) FinishLogin(r *http.Request, subject string, answer []byte) e
 func (p *Passkeys) webauthn(r *http.Request) (*webauthn.WebAuthn, error) {
 	id, origin := p.relyingParty(r)
 	if id == "" {
-		return nil, errors.New("passkeys need to know which host this server is: set vpn.externalHost")
+		return nil, errors.New("passkeys need to know which host this server is: set externalHost")
 	}
 
 	auth, err := webauthn.New(&webauthn.Config{
