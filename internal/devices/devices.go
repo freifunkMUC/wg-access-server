@@ -690,6 +690,10 @@ func (d *DeviceManager) RotateDeviceKey(user string, name string, publicKey stri
 	if err := d.applyPeer(changed); err != nil {
 		logrus.Warn(fmt.Errorf("failed to add the peer of the new key: %w", err))
 	}
+	// The peer was added from the device as it was read above. If the device
+	// was deleted or blocked since, the sync that followed that may be over
+	// already, and nothing else would take this peer away again.
+	d.Resync()
 
 	return changed, nil
 }
