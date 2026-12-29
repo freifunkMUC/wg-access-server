@@ -498,6 +498,9 @@ func (s *SQLStorage) List(username string) ([]*Device, error) {
 func (s *SQLStorage) Get(owner string, name string) (*Device, error) {
 	device := &Device{}
 	if err := s.db.Where("owner = ? AND name = ?", owner, name).First(&device).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrDeviceNotFound
+		}
 		return nil, fmt.Errorf("failed to read device: %w", err)
 	}
 	return device, nil

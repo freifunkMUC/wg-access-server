@@ -120,7 +120,7 @@ func (s *InMemoryStorage) Get(owner string, name string) (*Device, error) {
 	defer s.mu.RUnlock()
 	device, ok := s.db[keyStr(owner, name)]
 	if !ok {
-		return nil, errors.New("device doesn't exist")
+		return nil, ErrDeviceNotFound
 	}
 	return device, nil
 }

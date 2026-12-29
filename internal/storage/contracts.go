@@ -60,6 +60,7 @@ type Storage interface {
 	// whole rows for that is what made every creation wait for the entire
 	// table - while holding the allocation lock.
 	Addresses() ([]string, error)
+	// Get returns one device, or ErrDeviceNotFound.
 	Get(owner string, name string) (*Device, error)
 	GetByPublicKey(publicKey string) (*Device, error)
 	Delete(device *Device) error
@@ -78,6 +79,9 @@ type Storage interface {
 	Close() error
 	Open() error
 }
+
+// ErrDeviceNotFound is a device that Get was asked for and that is not there.
+var ErrDeviceNotFound = errors.New("device not found")
 
 // ErrUserNotFound is somebody who has never signed in.
 var ErrUserNotFound = errors.New("user not found")

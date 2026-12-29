@@ -266,6 +266,9 @@ func deviceError(ctx context.Context, err error, fallback string) error {
 	if errors.As(err, &validation) {
 		return connect.NewError(connect.CodeInvalidArgument, validation)
 	}
+	if errors.Is(err, storage.ErrDeviceNotFound) {
+		return connect.NewError(connect.CodeNotFound, errors.New("no such device"))
+	}
 	// what StillAllowed answered is already an error for the client
 	var refused *connect.Error
 	if errors.As(err, &refused) {
