@@ -145,7 +145,7 @@ func TestNftablesRulesetIsolatedWithoutNAT(t *testing.T) {
 
 	assert.Contains(t, rules, `		ip saddr 10.44.0.0/24 ip daddr 10.44.0.0/24 reject
 		ip saddr 10.44.0.0/24 ip daddr 192.168.1.0/24 accept
-		ip saddr 192.168.1.0/24 ip daddr 10.44.0.0/24 accept
+		ip saddr 192.168.1.0/24 ip daddr 10.44.0.0/24 ct state established,related accept
 		ip saddr 10.44.0.0/24 reject
 `)
 	assert.NotContains(t, rules, "masquerade")
@@ -173,7 +173,7 @@ func TestNftablesRulesetRoutedNetworks(t *testing.T) {
 		ip saddr { 10.44.0.0/24, 192.168.5.0/24, 192.168.6.0/24 } ip daddr 192.168.1.0/24 accept
 		ip saddr { 10.44.0.0/24, 192.168.5.0/24, 192.168.6.0/24 } ip daddr 192.168.5.0/24 accept
 		ip saddr { 10.44.0.0/24, 192.168.5.0/24, 192.168.6.0/24 } ip daddr 192.168.6.0/24 accept
-		ip saddr 192.168.1.0/24 ip daddr { 10.44.0.0/24, 192.168.5.0/24, 192.168.6.0/24 } accept
+		ip saddr 192.168.1.0/24 ip daddr { 10.44.0.0/24, 192.168.5.0/24, 192.168.6.0/24 } ct state established,related accept
 		ip saddr { 10.44.0.0/24, 192.168.5.0/24, 192.168.6.0/24 } reject
 		ip6 saddr 2001:db8:5::/48 ct state established,related accept
 		ip6 saddr { fd48:4c4:7aa9::/64, 2001:db8:5::/48 } ip6 daddr fd48:4c4:7aa9::/64 reject
@@ -344,7 +344,7 @@ func TestNftablesRulesetApplies(t *testing.T) {
 	listed := string(out)
 	assert.Equal(t, 1, strings.Count(listed, "table inet wg_access_server"), listed)
 	assert.Contains(t, listed, "ip saddr 10.55.0.0/24 ip daddr 192.168.1.0/24 accept")
-	assert.Contains(t, listed, "ip saddr 192.168.1.0/24 ip daddr 10.55.0.0/24 accept")
+	assert.Contains(t, listed, "ip saddr 192.168.1.0/24 ip daddr 10.55.0.0/24 ct state established,related accept")
 	assert.Contains(t, listed, "reject with icmp port-unreachable")
 	assert.NotContains(t, listed, "10.44.0.0", "the first start's rules are still there")
 	assert.NotContains(t, listed, "xt ", "native rules only, no iptables compatibility")
@@ -432,7 +432,9 @@ table inet wg_access_server {
 }
 
 // Without NAT the answers come back to the clients' own addresses, so a
-// policy's networks have to reach its members as well.
+// policy's networks have to reach its members as well - with answers only. A
+// rule without the connection state would let every client whose address
+// lies in such a network open connections to the members.
 func TestNftablesRulesetPoliciesWithoutNAT(t *testing.T) {
 	rules := ruleset(t, ForwardingOptions{
 		CIDR:       "10.44.0.0/24",
@@ -443,7 +445,10 @@ func TestNftablesRulesetPoliciesWithoutNAT(t *testing.T) {
 	})
 
 	assert.Contains(t, rules, "ip saddr @policy_staff_ip ip daddr 10.0.5.0/24 accept")
-	assert.Contains(t, rules, "ip saddr 10.0.5.0/24 ip daddr @policy_staff_ip accept")
+	assert.Contains(t, rules, "ip saddr 10.0.5.0/24 ip daddr @policy_staff_ip ct state established,related accept")
+	assert.Contains(t, rules, "ip saddr 10.1.0.0/16 ip daddr 10.44.0.0/24 ct state established,related accept")
+	assert.NotContains(t, rules, "ip daddr @policy_staff_ip accept")
+	assert.NotContains(t, rules, "ip daddr 10.44.0.0/24 accept")
 }
 
 // Each family sees only what belongs to it. A policy that names no networks

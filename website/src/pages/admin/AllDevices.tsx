@@ -45,6 +45,14 @@ export function count(n: number, thing: string): string {
 
 // deviceKey names a device across the table: the name alone is not unique,
 // two users may both have a "laptop".
+// whoIs names somebody for an admin who is about to act on them. The display
+// name comes from the identity provider and anybody there may carry
+// anybody's; the account name is what the server acts on, so it is always
+// part of the answer.
+export function whoIs(displayName: string | undefined, account: string): string {
+  return displayName && displayName !== account ? `${displayName} (${account})` : account;
+}
+
 export function deviceKey(device: Pick<Device.AsObject, 'owner' | 'name'>): string {
   return `${device.owner}/${device.name}`;
 }
@@ -149,7 +157,7 @@ export const AllDevices = observer(function AllDevices() {
   React.useEffect(() => setUserPage(0), [userQuery]);
 
   const deleteUser = async (user: User.AsObject) => {
-    if (await confirm('Are you sure you want to delete all devices from ' + user.name + '?')) {
+    if (await confirm('Are you sure you want to delete all devices from ' + whoIs(user.displayName, user.name) + '?')) {
       try {
         await grpc.users.deleteUser({
           name: user.name,
@@ -171,7 +179,7 @@ export const AllDevices = observer(function AllDevices() {
     const whom = user.displayName || user.name;
     if (
       !(await confirm(
-        `Take ${whom}'s access away? Their devices stop connecting, their API tokens are revoked and ` +
+        `Take ${whoIs(user.displayName, user.name)}'s access away? Their devices stop connecting, their API tokens are revoked and ` +
           'they are signed out everywhere, and they cannot sign in again. Nothing is deleted - ' +
           'unblocking one of their devices gives the access back.',
       ))
@@ -202,7 +210,7 @@ export const AllDevices = observer(function AllDevices() {
     const whom = user.displayName || user.name;
     if (
       !(await confirm(
-        `Remove the second factor of ${whom}? Their password alone then signs them in, so only do this once you ` +
+        `Remove the second factor of ${whoIs(user.displayName, user.name)}? Their password alone then signs them in, so only do this once you ` +
           'know who you are talking to.',
       ))
     ) {
@@ -336,7 +344,11 @@ export const AllDevices = observer(function AllDevices() {
     );
 
   const deleteDevice = async (device: Device.AsObject) => {
-    if (await confirm('Are you sure you want to delete ' + device.name + ' from ' + device.ownerName + '?')) {
+    if (
+      await confirm(
+        'Are you sure you want to delete ' + device.name + ' from ' + whoIs(device.ownerName, device.owner) + '?',
+      )
+    ) {
       try {
         await grpc.devices.deleteDevice({
           name: device.name,
@@ -564,6 +576,7 @@ export const AllDevices = observer(function AllDevices() {
                 </TableCell>
                 <TableCell component="th" scope="row">
                   {device.ownerName || device.ownerEmail || device.owner}
+                  <AccountName shown={device.ownerName || device.ownerEmail} account={device.owner} />
                 </TableCell>
                 {showProviderCol && <TableCell>{device.ownerProvider}</TableCell>}
                 <TableCell>{device.name}</TableCell>
@@ -666,6 +679,7 @@ export const AllDevices = observer(function AllDevices() {
               <TableRow key={i}>
                 <TableCell component="th" scope="row">
                   {user.displayName || user.name}
+                  <AccountName shown={user.displayName} account={user.name} />
                   {user.accessRevoked && (
                     <Stack spacing={0.5} sx={{ mt: 0.5, alignItems: 'flex-start' }}>
                       <Chip label="Access revoked" color="error" size="small" />
@@ -787,6 +801,19 @@ function AccessCell({ device }: { device: Device.AsObject }) {
   );
 }
 
+// AccountName adds the account under a name that is not the account's own, so
+// that two people with the same display name can be told apart in a table.
+function AccountName({ shown, account }: { shown: string | undefined; account: string }) {
+  if (!shown || shown === account) {
+    return null;
+  }
+  return (
+    <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+      {account}
+    </Typography>
+  );
+}
+
 interface ExpiryDialogProps {
   device: Device.AsObject;
   onClose: () => void;
@@ -811,7 +838,9 @@ export function ExpiryDialog({ device, onClose, onSubmit }: ExpiryDialogProps) {
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="xs">
       <form onSubmit={submit}>
-        <DialogTitle>Access of {device.name}</DialogTitle>
+        <DialogTitle>
+          Access of {device.name} ({whoIs(device.ownerName, device.owner)})
+        </DialogTitle>
         <DialogContent>
           <DialogContentText sx={{ mb: 2 }}>
             The device loses its access at the end of the day you pick. It keeps its key and its address, so it works
@@ -866,7 +895,9 @@ export function RoutesDialog({ device, onClose, onSubmit }: RoutesDialogProps) {
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm">
       <form onSubmit={submit}>
-        <DialogTitle>Networks behind {device.name}</DialogTitle>
+        <DialogTitle>
+          Networks behind {device.name} ({whoIs(device.ownerName, device.owner)})
+        </DialogTitle>
         <DialogContent>
           <DialogContentText sx={{ mb: 2 }}>
             The server sends traffic for these networks to this device, and accepts traffic from them through it. Use it

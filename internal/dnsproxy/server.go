@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/miekg/dns"
 	"github.com/sirupsen/logrus"
 )
@@ -25,6 +24,31 @@ type DNSServer struct {
 	servers []*dns.Server
 	proxy   *DNSProxy
 	auth    *DNSAuth
+	// zoneEnabled says whether the names of the devices are served
+	zoneEnabled bool
+}
+
+// serveDNS hands a query to the zone of the devices or to the proxy.
+//
+// By the name alone, and not with a ServeMux: that one sends a DS query to
+// the handler of the parent zone - right between name servers, but here the
+// parent is the proxy, and every DS query for a device's name would tell
+// the upstream resolver the names of the devices and their owners. Only the
+// DS record of the domain itself is the parent's to answer.
+func (d *DNSServer) serveDNS(w dns.ResponseWriter, r *dns.Msg) {
+	if len(r.Question) != 1 {
+		HandleFailed(w, r)
+		return
+	}
+	question := r.Question[0]
+	if d.zoneEnabled && dns.IsSubDomain(d.auth.Domain, question.Name) {
+		atDomain := dns.CountLabel(question.Name) == dns.CountLabel(d.auth.Domain)
+		if question.Qtype != dns.TypeDS || !atDomain {
+			d.auth.ServeDNS(w, r)
+			return
+		}
+	}
+	d.proxy.ServeDNS(w, r)
 }
 
 // New returns a pointer to a DNSServer configured using opts DNSServerOpts.
@@ -34,10 +58,10 @@ func New(opts DNSServerOpts) (*DNSServer, error) {
 		return nil, errors.New("at least 1 upstream dns server is required for the dns proxy server to function")
 	}
 
-	var responseCache *lru.Cache[string, cachedResponse]
+	var cache *responseCache
 	if opts.CacheSize > 0 {
 		var err error
-		responseCache, err = newResponseCache(opts.CacheSize)
+		cache, err = newResponseCache(opts.CacheSize)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create the dns response cache: %w", err)
 		}
@@ -56,8 +80,10 @@ func New(opts DNSServerOpts) (*DNSServer, error) {
 				Net:     "tcp",
 				Timeout: 5 * time.Second,
 			},
-			cache:    responseCache,
-			upstream: opts.Upstream,
+			cache:      cache,
+			upstream:   opts.Upstream,
+			limiter:    newQueryLimiter(maxQueriesInFlight, maxQueriesInFlightPerSource),
+			tcpRetries: make(chan struct{}, maxTCPRetriesInFlight),
 		},
 		auth: &DNSAuth{
 			Domain:   dns.Fqdn(opts.Domain),
@@ -66,11 +92,8 @@ func New(opts DNSServerOpts) (*DNSServer, error) {
 	}
 
 	// Send queries for VPN search domain to the authoritative server and everything else to the proxy
-	serveMux := dns.NewServeMux()
-	if opts.Domain != "" {
-		serveMux.Handle(dnsServer.auth.Domain, dnsServer.auth)
-	}
-	serveMux.Handle(".", dnsServer.proxy)
+	dnsServer.zoneEnabled = opts.Domain != ""
+	serveMux := dns.HandlerFunc(dnsServer.serveDNS)
 
 	// Create one UDP and one TCP server per listen address
 	for _, addr := range opts.ListenAddr {

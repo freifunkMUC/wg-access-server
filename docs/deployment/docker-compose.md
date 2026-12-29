@@ -195,8 +195,9 @@ wg-access-server strips when it reads the file:
 ```bash
 mkdir -p secrets
 wg genkey > secrets/wg_private_key
-printf '%s' 'example' > secrets/wg_admin_password
+tr -cd '[:alnum:]' < /dev/urandom | head -c 30 > secrets/wg_admin_password
 chmod 600 secrets/*
+echo "The admin password for the web interface: $(cat secrets/wg_admin_password)"
 ```
 
 Then reference them through the `_FILE` variables:

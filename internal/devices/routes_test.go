@@ -314,3 +314,50 @@ func TestRouteSyncIsToldAboutTheNetworks(t *testing.T) {
 		return len(calls) > before && len(calls[len(calls)-1]) == 0
 	})
 }
+
+// A family the server has no VPN network in has no firewall rules. What a
+// device kept from the time the family was on - its address, a route - must
+// not become part of its peer, or it would be forwarded without any rule.
+func TestPeerLeavesOutADisabledFamily(t *testing.T) {
+	withHostNetworks(t, "192.0.2.0/24")
+	key := testDeviceKey(t, 1)
+
+	s := storage.NewMemoryStorage()
+	if err := s.Open(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.Save(&storage.Device{
+		Owner: "alice", Name: "site", PublicKey: key, Address: "10.44.0.2/32, fd48:4c4:7aa9::2/128",
+		Routes: "192.168.5.0/24, 2001:db8:5::/48", CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wg := &countingInterface{WireGuardInterface: wgembed.NewNoOpInterface(), peers: map[string]wgtypes.Peer{}}
+	manager := New(wg, s, "10.44.0.0/24", "")
+	if err := manager.sync(); err != nil {
+		t.Fatal(err)
+	}
+
+	allowed := allowedIPsOf(t, wg, key)
+	if len(allowed) != 2 || !contains(allowed, "10.44.0.2/32") || !contains(allowed, "192.168.5.0/24") {
+		t.Errorf("the peer's allowed IPs are %v, want only the IPv4 address and route", allowed)
+	}
+
+	// and it is left alone by the next sync, as any peer that matches
+	wg.resetAdds()
+	if err := manager.sync(); err != nil {
+		t.Fatal(err)
+	}
+	if wg.addCount() != 0 {
+		t.Errorf("a sync reconfigured %d peer(s) although nothing changed", wg.addCount())
+	}
+
+	if _, err := manager.SetDeviceRoutes("alice", "site", []string{"2001:db8:6::/48"}); err == nil {
+		t.Error("a route of the family without a VPN network was accepted")
+	}
+	if _, err := manager.SetDeviceRoutes("alice", "site", []string{"192.168.6.0/24"}); err != nil {
+		t.Errorf("a route of the enabled family was refused: %v", err)
+	}
+}

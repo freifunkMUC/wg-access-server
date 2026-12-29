@@ -64,6 +64,15 @@ func removeBlockedPeers(ctx context.Context, d *DeviceManager) {
 		return
 	}
 
+	// The rules are built from the devices that may connect, and no storage
+	// event follows a date that passes: ask for them to be rebuilt.
+	removed := false
+	defer func() {
+		if removed {
+			d.Resync()
+		}
+	}()
+
 	for _, peer := range peers {
 		device, ok := blocked[peer.PublicKey.String()]
 		if !ok {
@@ -75,6 +84,7 @@ func removeBlockedPeers(ctx context.Context, d *DeviceManager) {
 			logrus.Error(fmt.Errorf("failed to remove the peer of device %s/%s: %w", device.Owner, device.Name, err))
 			continue
 		}
+		removed = true
 
 		// An expiry that has passed is a change nobody asked for, so it is
 		// recorded as one by the server itself. This is reached once per

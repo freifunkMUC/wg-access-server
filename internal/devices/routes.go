@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sirupsen/logrus"
-
 	"github.com/freifunkMUC/wg-access-server/internal/network"
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
 )
@@ -149,6 +147,10 @@ func (d *DeviceManager) checkRoutes(routes []netip.Prefix, device *storage.Devic
 	}
 
 	for _, route := range routes {
+		// A family without a VPN network has no firewall rules either.
+		if !d.familyEnabled(route) {
+			return invalid("'%s' is of an address family this server has no VPN network in.", route)
+		}
 		for _, prefix := range vpn {
 			if prefix.Overlaps(route) {
 				return invalid("'%s' overlaps the VPN network '%s', which the server hands out itself.", route, prefix)
@@ -226,31 +228,43 @@ func (d *DeviceManager) Resync() {
 	}
 }
 
+// firewallRetryInterval is how long a failed update of the firewall rules
+// waits for its next attempt. A var so tests can shorten it.
+var firewallRetryInterval = 5 * time.Second
+
 // syncFirewallState works out what the firewall has to be built from and hands
 // it over, unless it is what the firewall was built from last. A failure is
-// not remembered, so the next change tries again.
-func (d *DeviceManager) syncFirewallState(devices []*storage.Device) {
+// not remembered, and another sync is asked for a little later: nothing else
+// would try again before the next change.
+func (d *DeviceManager) syncFirewallState(devices []*storage.Device) error {
 	if d.firewallSync == nil {
-		return
+		return nil
 	}
 
+	err := d.applyFirewallState(devices)
+	if err != nil {
+		time.AfterFunc(firewallRetryInterval, d.Resync)
+	}
+	return err
+}
+
+func (d *DeviceManager) applyFirewallState(devices []*storage.Device) error {
 	state, err := d.firewallState(devices)
 	if err != nil {
-		logrus.Warn(fmt.Errorf("failed to work out the firewall rules: %w", err))
-		return
+		return fmt.Errorf("failed to work out the firewall rules: %w", err)
 	}
 
 	d.firewallMu.Lock()
 	defer d.firewallMu.Unlock()
 	if state.key() == d.firewall.key() {
-		return
+		return nil
 	}
 
 	if err := d.firewallSync(state); err != nil {
-		logrus.Error(fmt.Errorf("failed to update the firewall rules: %w", err))
-		return
+		return fmt.Errorf("failed to update the firewall rules: %w", err)
 	}
 	d.firewall = state
+	return nil
 }
 
 // firewallState collects what the rules are made of: the networks behind the
@@ -274,11 +288,13 @@ func (d *DeviceManager) firewallState(devices []*storage.Device) (FirewallState,
 	state := FirewallState{Routed: []string{}, Policies: map[string][]string{}}
 	now := time.Now()
 	for _, device := range devices {
-		state.Routed = append(state.Routed, device.RouteList()...)
-
+		// Its peer is gone and with it the route into the tunnel. Rules
+		// that still accepted its networks would then let the clients out
+		// to wherever the host routes those addresses otherwise.
 		if !device.AccessAllowed(now) {
 			continue
 		}
+		state.Routed = append(state.Routed, device.RouteList()...)
 		for _, policy := range policiesOf[device.Owner] {
 			state.Policies[policy] = append(state.Policies[policy], network.SplitAddresses(device.Address)...)
 			state.Policies[policy] = append(state.Policies[policy], device.RouteList()...)

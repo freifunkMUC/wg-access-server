@@ -18,6 +18,13 @@ type fakeUpstream struct {
 
 	mu      sync.Mutex
 	queries int
+	// probes are the proxy's own queries for the root, which it sends to
+	// find out whether the upstream is there at all
+	probes int
+	// ignored is a name that gets no answer, mangled one that gets an
+	// answer cut short, from an upstream that answers everything else
+	ignored string
+	mangled string
 }
 
 func newFakeUpstream(t *testing.T, answer bool) *fakeUpstream {
@@ -30,19 +37,31 @@ func newFakeUpstream(t *testing.T, answer bool) *fakeUpstream {
 
 	upstream := &fakeUpstream{addr: conn.LocalAddr().String()}
 	handler := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		name := r.Question[0].Name
 		upstream.mu.Lock()
-		upstream.queries++
+		if name == "." {
+			upstream.probes++
+		} else {
+			upstream.queries++
+		}
+		ignored, mangled := upstream.ignored, upstream.mangled
 		upstream.mu.Unlock()
 
-		if !answer {
+		if !answer || name == ignored {
 			return
 		}
 		response := new(dns.Msg)
 		response.SetReply(r)
 		response.Answer = append(response.Answer, &dns.A{
-			Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
+			Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
 			A:   net.IPv4(192, 0, 2, 1),
 		})
+		if name == mangled {
+			// a record that ends before its data does
+			packed, _ := response.Pack()
+			_, _ = w.Write(packed[:len(packed)-2])
+			return
+		}
 		_ = w.WriteMsg(response)
 	})
 
@@ -60,6 +79,26 @@ func (f *fakeUpstream) queryCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.queries
+}
+
+// ignore makes the upstream leave queries for name unanswered, mangle makes
+// it answer them with a message cut short.
+func (f *fakeUpstream) ignore(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ignored = name
+}
+
+func (f *fakeUpstream) mangle(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mangled = name
+}
+
+func (f *fakeUpstream) probeCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.probes
 }
 
 func newTestProxy(t *testing.T, upstreams ...string) *DNSProxy {
@@ -182,5 +221,102 @@ func TestUpstreamAddr(t *testing.T) {
 				t.Errorf("upstreamAddr(%q) = %q, want %q", tt.upstream, got, tt.want)
 			}
 		})
+	}
+}
+
+// tryLookup is lookup for a query that may fail.
+func tryLookup(proxy *DNSProxy, name string) (*dns.Msg, error) {
+	query := new(dns.Msg)
+	query.SetQuestion(name, dns.TypeA)
+	return proxy.Lookup(query)
+}
+
+// The names are chosen by the clients. A name the first upstream is slow to
+// resolve must cost only the query for that name: were the upstream passed
+// over for it, one client could move everybody to the next upstream - which
+// may be a public resolver behind a filtering or an internal one.
+func TestASlowNameDoesNotFailTheUpstreamForEverybody(t *testing.T) {
+	first := newFakeUpstream(t, true)
+	first.ignore("slow.example.com.")
+	second := newFakeUpstream(t, true)
+	proxy := newTestProxy(t, first.addr, second.addr)
+
+	lookup(t, proxy, "slow.example.com.") // answered by the second, after the timeout
+	if first.probeCount() != 1 {
+		t.Errorf("the first upstream was probed %d times after the timeout, want once", first.probeCount())
+	}
+
+	lookup(t, proxy, "intranet.example.com.")
+	if first.queryCount() != 2 || second.queryCount() != 1 {
+		t.Errorf("after one slow name the first upstream saw %d queries and the second %d, want 2 and 1: the first is still the one to ask",
+			first.queryCount(), second.queryCount())
+	}
+}
+
+// The same for an answer that cannot be parsed: resolvers relay records as
+// they got them, and whoever runs the zone decides what is in them.
+func TestAnUnparsableAnswerDoesNotFailTheUpstreamForEverybody(t *testing.T) {
+	first := newFakeUpstream(t, true)
+	first.mangle("odd.example.com.")
+	second := newFakeUpstream(t, true)
+	proxy := newTestProxy(t, first.addr, second.addr)
+
+	lookup(t, proxy, "odd.example.com.") // the next upstream is asked for this name
+	if second.queryCount() != 1 {
+		t.Fatalf("the second upstream saw %d queries, want the one the first could not answer", second.queryCount())
+	}
+
+	lookup(t, proxy, "intranet.example.com.")
+	if first.queryCount() != 2 || second.queryCount() != 1 {
+		t.Errorf("after one unparsable answer the first upstream saw %d queries and the second %d, want 2 and 1",
+			first.queryCount(), second.queryCount())
+	}
+	if first.probeCount() != 0 {
+		t.Error("an upstream that answered was probed")
+	}
+}
+
+// An upstream that refuses the connection is not there: no probe is needed
+// to pass it over.
+func TestARefusingUpstreamIsPassedOver(t *testing.T) {
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := conn.LocalAddr().String()
+	_ = conn.Close()
+
+	alive := newFakeUpstream(t, true)
+	proxy := newTestProxy(t, closed, alive.addr)
+	proxy.udpClient.Timeout = 2 * time.Second
+
+	start := time.Now()
+	lookup(t, proxy, "first.example.com.")
+	if waited := time.Since(start); waited > time.Second {
+		t.Errorf("the refusal took %v to notice", waited)
+	}
+	if got := proxy.orderedUpstreams(); got[0] != alive.addr {
+		t.Errorf("upstream order is %v, want the refusing one last", got)
+	}
+}
+
+// Many queries that time out together cause one probe, not one each.
+func TestQueriesTimingOutTogetherProbeOnce(t *testing.T) {
+	first := newFakeUpstream(t, true)
+	first.ignore("slow.example.com.")
+	proxy := newTestProxy(t, first.addr)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = tryLookup(proxy, "slow.example.com.")
+		}()
+	}
+	wg.Wait()
+
+	if got := first.probeCount(); got != 1 {
+		t.Errorf("ten queries timing out together caused %d probes, want 1", got)
 	}
 }

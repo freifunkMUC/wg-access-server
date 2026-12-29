@@ -85,9 +85,9 @@ Here's what you can configure:
 | `WG_VPN_FIREWALL`                    | `--vpn-firewall`                    | `vpn.firewall`                 |          | `iptables`                                   | How the forwarding rules are set up: `iptables`, `nftables` or `none`. See [Firewall](#firewall).                                                                                                                                                                             |
 | `WG_VPN_DISABLE_IPTABLES`            | `--vpn-disable-iptables`            | `vpn.disableIPTables`          |          | `false`                                      | Deprecated: the same as `vpn.firewall: none`.                                                                                                                                                                                                                                 |
 | `WG_DNS_ENABLED`                     | `--[no-]dns-enabled`                | `dns.enabled`                  |          | `true`                                       | Enable/disable the embedded DNS proxy server. This is enabled by default and allows VPN clients to avoid DNS leaks by sending all DNS requests to wg-access-server itself.                                                                                                    |
-| `WG_DNS_UPSTREAM`                    | `--dns-upstream`                    | `dns.upstream`                 |          | _resolvconf autodetection or Cloudflare DNS_ | The upstream DNS servers to proxy DNS requests to. An address may name a port (e.g. `192.0.2.1:5353` or `[2001:db8::1]:5353`), otherwise port 53 is used. The first upstream is preferred; one that fails is skipped for 30 seconds so a dead resolver does not slow down every query. By default the host machine's resolveconf configuration is used to find its upstream DNS server, with a fallback to Cloudflare.                                                                                            |
-| `WG_DNS_CACHE_SIZE`                  | `--dns-cache-size`                  | `dns.cacheSize`                |          | `10000`                                      | How many DNS responses the embedded DNS proxy keeps in its cache. The cache is filled by what the clients query, so it is bounded and drops the least recently used entries once it is full. Set to `0` to disable caching.                                                                    |
-| `WG_DNS_DOMAIN`                      | `--dns-domain`                      | `dns.domain`                   |          |                                              | A domain to serve configured devices authoritatively. Queries for names in the format <device>.<user>.<domain> will be answered with the device's IP addresses.                                                                                                               |
+| `WG_DNS_UPSTREAM`                    | `--dns-upstream`                    | `dns.upstream`                 |          | _resolvconf autodetection or Cloudflare DNS_ | The upstream DNS servers to proxy DNS requests to. An address may name a port (e.g. `192.0.2.1:5353` or `[2001:db8::1]:5353`), otherwise port 53 is used. The first upstream is preferred; one that cannot be reached - it refuses the connection, or answers neither a query nor a probe of the proxy - is skipped for 30 seconds so a dead resolver does not slow down every query. A single slow or unusable answer only sends that query to the next upstream. The upstreams should all give the same answers: the others are a fallback, so do not list a public resolver behind a filtering or an internal one. By default the host machine's resolveconf configuration is used to find its upstream DNS server, with a fallback to Cloudflare.                                                                                            |
+| `WG_DNS_CACHE_SIZE`                  | `--dns-cache-size`                  | `dns.cacheSize`                |          | `10000`                                      | How many DNS responses the embedded DNS proxy keeps in its cache. The cache is filled by what the clients query, so it is bounded and drops the least recently used entries once it is full - by this number, and at 16 MiB of responses whatever the number. A response is kept for as long as its records allow, at most a day, and handed out with the remaining time. Set to `0` to disable caching.                                                                    |
+| `WG_DNS_DOMAIN`                      | `--dns-domain`                      | `dns.domain`                   |          |                                              | A domain to serve configured devices authoritatively. Queries for names in the format <device>.<user>.<domain> will be answered with the device's IP addresses. Names are not case-sensitive, so users whose names differ only in case get no names for their devices.                                                                                                               |
 | `WG_CLIENTCONFIG_DNS_SERVERS`        | `--clientconfig-dns-servers`        | `clientConfig.dnsServers`      |          |                                              | DNS servers (one or more IP addresses) to write into the client configuration file. Are used instead of the servers DNS settings, if set.                                                                                                                                     |
 | `WG_CLIENTCONFIG_DNS_SEARCH_DOMAIN`  | `--clientconfig-dns-search-domain`  | `clientConfig.dnsSearchDomain` |          |                                              | DNS search domain to write into the client configuration file.                                                                                                                                                                                                                |
 | `WG_CLIENTCONFIG_MTU`                | `--clientconfig-mtu`                | `clientConfig.mtu`             |          |                                              | The maximum transmission unit (MTU) to write into the client configuration file. If left empty, a sensible default is used.
@@ -160,7 +160,8 @@ policy.
 The rules are rebuilt when a device is added, changed or removed, and when somebody signs in, since
 that is when their policies can change. On Postgres every replica hears about both. A device that
 may not connect - blocked, or past its expiry - is in no set: it has no peer, so nothing can come
-from its address.
+from its address. The networks behind such a device are not routed and not accepted as destinations
+either, until it may connect again.
 
 ## Firewall
 
@@ -190,9 +191,33 @@ Both backends set up the same rules. Switching between `iptables` and `nftables`
 of the other one, so no old reject keeps applying next to the new rules. `none` leaves any rules of
 an earlier start in place.
 
+When the server shuts down, it removes its rules again, after the WireGuard interface - not before,
+and not if the interface could not be removed: without the rules it would forward unrestricted. A
+server that is killed leaves the interface and the rules in place; the next start replaces both.
+
 Accepting a packet only ends the chain it is in. Another firewall on the host - firewalld, ufw,
 Docker's own rules - can still drop what wg-access-server accepts, with either backend. If clients
 can connect but reach nothing, look there.
+
+With NAT off (`vpn.nat44: false`, `vpn.nat66: false`), the answers to the clients are let through by
+their connection state, so the `nftables` backend needs the kernel's connection tracking (`nft_ct`)
+then - as it does whenever a device has a network behind it.
+
+What the rules do not cover:
+
+- **The host itself.** The rules are about what the server forwards. Whatever listens on the host or
+  in the container - the web interface, and the DNS proxy on the server's VPN addresses - is
+  reachable for every client whatever `vpn.allowedIPs` or a policy says, and the DNS proxy also for
+  a machine outside the VPN that sends its packets for the VPN address to the server, which a host
+  in the same network can do. Linux accepts a packet for any of its addresses on any interface.
+  Restricting that is up to the host's own input rules.
+- **Connections that are already open.** A rule decides about the packets a client sends. When a
+  policy is tightened, the client's side of an open connection stops at once, but what the other
+  side still sends - a stream over UDP, for one - keeps arriving until the kernel's connection
+  tracking forgets the connection; a connection opened from a network behind a device goes on in
+  both directions. The same state outlives a device: an address that is handed out again shortly
+  after its device was deleted can still receive the end of the previous owner's connections.
+  Where that matters, restart the connections' other end or flush the state with `conntrack -D`.
 
 ## Lifecycle commands
 

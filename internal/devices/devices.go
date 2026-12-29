@@ -442,6 +442,15 @@ func (d *DeviceManager) sync() error {
 		}
 	}
 
+	// The rules before the peers: a peer the rules do not know yet would be
+	// treated as a client outside every policy, and what is routed through
+	// it as no client at all. Without the rules no peer is added or changed
+	// - the ones in place keep the rules they had - until a later sync.
+	if err := d.syncFirewallState(devices); err != nil {
+		logrus.Error(fmt.Errorf("not adding peers until the firewall rules are up to date: %w", err))
+		return nil
+	}
+
 	// Add peers for the devices the interface does not already carry as they
 	// are stored. Configuring one is a round trip to the kernel, and a sync
 	// after a storage reconnect finds almost everything in place already.
@@ -453,15 +462,13 @@ func (d *DeviceManager) sync() error {
 		if !allowed[device.PublicKey] {
 			continue
 		}
-		if peer, ok := configured[device.PublicKey]; ok && peerMatches(peer, device) {
+		if peer, ok := configured[device.PublicKey]; ok && peerMatches(peer, device, d.allowedIPs(device)) {
 			continue
 		}
-		if err := d.wg.AddPeer(device.PublicKey, device.PresharedKey, device.AllowedIPs()); err != nil {
+		if err := d.wg.AddPeer(device.PublicKey, device.PresharedKey, d.allowedIPs(device)); err != nil {
 			logrus.Warn(fmt.Errorf("failed to add device during sync: %s: %w", device.Name, err))
 		}
 	}
-
-	d.syncFirewallState(devices)
 
 	return nil
 }
@@ -477,7 +484,35 @@ func (d *DeviceManager) applyPeer(device *storage.Device) error {
 		}
 		return nil
 	}
-	return d.wg.AddPeer(device.PublicKey, device.PresharedKey, device.AllowedIPs())
+	return d.wg.AddPeer(device.PublicKey, device.PresharedKey, d.allowedIPs(device))
+}
+
+// allowedIPs are the networks the peer of a device gets: what is stored for
+// it, without the address family this server has no VPN network in. A family
+// that was turned off has no firewall rules, so an address or route kept
+// from before must not be let in through the tunnel.
+func (d *DeviceManager) allowedIPs(device *storage.Device) []string {
+	stored := device.AllowedIPs()
+	if (d.cidr == "") == (d.cidrv6 == "") {
+		return stored
+	}
+	allowed := make([]string, 0, len(stored))
+	for _, network := range stored {
+		if prefix, err := netip.ParsePrefix(network); err == nil && !d.familyEnabled(prefix) {
+			continue
+		}
+		allowed = append(allowed, network)
+	}
+	return allowed
+}
+
+// familyEnabled reports whether the server has a VPN network in the address
+// family of prefix.
+func (d *DeviceManager) familyEnabled(prefix netip.Prefix) bool {
+	if prefix.Addr().Is4() {
+		return d.cidr != ""
+	}
+	return d.cidrv6 != ""
 }
 
 // peerMatches reports whether the interface carries the device as it is
@@ -485,12 +520,11 @@ func (d *DeviceManager) applyPeer(device *storage.Device) error {
 // and the same pre-shared key. Anything else - a renamed key, an address that
 // moved, a route that was added, a device that is not there at all - means the
 // peer has to be configured again.
-func peerMatches(peer wgtypes.Peer, device *storage.Device) bool {
+func peerMatches(peer wgtypes.Peer, device *storage.Device, stored []string) bool {
 	if peer.PresharedKey.String() != presharedKeyOf(device) {
 		return false
 	}
 
-	stored := device.AllowedIPs()
 	if len(peer.AllowedIPs) != len(stored) {
 		return false
 	}

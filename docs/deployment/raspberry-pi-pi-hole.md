@@ -50,7 +50,8 @@ services:
     volumes:
       - "wg-access-server-data:/data"
     ports:
-      - "8000:8000/tcp"
+      - "8443:8443/tcp" # the web UI, over HTTPS with a self-signed certificate
+      - "127.0.0.1:8000:8000/tcp" # plain HTTP only for this machine: it would carry passwords unencrypted
       - "51820:51820/udp"
     devices:
       - "/dev/net/tun:/dev/net/tun"
@@ -87,7 +88,8 @@ docker compose up -d
 Keep the private key: the device configurations handed out so far only work with it. Put the
 variables into an `.env` file next to `docker-compose.yml` to have them at the next start.
 
-Then add a device in wg-access-server at `http://<raspberry-pi>:8000` and connect. Pi-hole's web
+Then add a device in wg-access-server at `https://<raspberry-pi>:8443` and connect; the browser
+warns about the self-signed certificate once. Pi-hole's web
 interface at `http://<raspberry-pi>:8080/admin` shows the queries of the VPN clients - all coming
 from wg-access-server's address, because it forwards them.
 

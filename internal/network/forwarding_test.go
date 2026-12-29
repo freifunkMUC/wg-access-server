@@ -158,3 +158,38 @@ func sh(t *testing.T, script string) {
 	out, err := exec.Command("sh", "-c", script).CombinedOutput()
 	require.NoError(t, err, fmt.Sprintf("%s\n%s", strings.TrimSpace(script), out))
 }
+
+// A shutdown takes the rules along: nothing of this server's stays in the
+// host's tables, with either backend and in both families, and the rest of
+// the tables is left as it was.
+func TestRemoveForwardingLeavesNothingBehind(t *testing.T) {
+	if !netnsTest(t, "iptables", "ip6tables", "nft") {
+		return
+	}
+	sh(t, `iptables -A FORWARD -s 198.51.100.0/24 -j DROP`)
+
+	options := ForwardingOptions{
+		GatewayIface: "eth0", CIDR: "10.44.0.0/24", CIDRv6: "fd44::/64", NAT44: true, NAT66: true,
+		AllowedIPs: []string{"0.0.0.0/0", "::/0"}, MTU: 1420,
+	}
+	listing := func() string {
+		out, err := exec.Command("sh", "-c", "iptables-save; ip6tables-save; nft list ruleset").CombinedOutput()
+		require.NoError(t, err, string(out))
+		return string(out)
+	}
+
+	for _, firewall := range []string{FirewallIPTables, FirewallNftables} {
+		options.Firewall = firewall
+		require.NoError(t, ConfigureForwarding(options))
+		require.True(t, strings.Contains(listing(), "WG_ACCESS_SERVER") || strings.Contains(listing(), nftTable), "%s set up no rules", firewall)
+
+		RemoveForwarding(firewall)
+		after := listing()
+		assert.NotContains(t, after, "WG_ACCESS_SERVER", "%s rules stay after the shutdown", firewall)
+		assert.NotContains(t, after, nftTable, "%s rules stay after the shutdown", firewall)
+		assert.Contains(t, after, "-A FORWARD -s 198.51.100.0/24 -j DROP", "a rule of the host was removed")
+	}
+
+	// no rules of ours, nothing to do
+	RemoveForwarding(FirewallNone)
+}
