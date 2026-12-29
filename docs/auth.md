@@ -163,6 +163,14 @@ The server starts even if an OIDC or GitLab provider does not answer. It logs an
 sign-in asks the provider again until it has answered; until then it replies with `503`. A wrong
 `issuer` or `baseURL` shows up the same way, so check the log after changing it.
 
+### What ties a sign-in to the browser that started it
+
+Every OIDC and GitLab sign-in sends a `nonce`, and PKCE (S256) to a provider whose discovery
+document offers it. The ID token that comes back with the code has to carry that nonce, also when
+the claims are read from the UserInfo endpoint, and has to name the same `sub` as the UserInfo
+response. A provider that leaves the nonce out of the ID token still works; the log says so at
+every sign-in, because such a sign-in is only tied to its browser where PKCE is used.
+
 ## Profile pictures
 
 The account button can show the picture an OIDC provider sends in the `picture` claim. It is off by

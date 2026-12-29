@@ -47,6 +47,8 @@ type fakeIDP struct {
 	userInfo map[string]interface{}
 	// noIDToken leaves the ID token out of the token response
 	noIDToken bool
+	// noNonce leaves the nonce claim out of the ID token
+	noNonce bool
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
@@ -111,6 +113,9 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 			"iat":   time.Now().Unix(),
 			"exp":   time.Now().Add(time.Hour).Unix(),
 			"nonce": idp.tokenNonce,
+		}
+		if idp.noNonce {
+			delete(claims, "nonce")
 		}
 		for name, value := range idp.extraClaims {
 			claims[name] = value

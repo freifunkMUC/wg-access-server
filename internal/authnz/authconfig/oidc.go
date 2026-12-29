@@ -276,6 +276,12 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 				signInFailed(w, err)
 				return
 			}
+			// No ID token is verified here, but the one that came with the
+			// code still says which sign-in the code belongs to.
+			if err := checkIDTokenNonce(oauth2Token, s.Nonce); err != nil {
+				signInFailed(w, err)
+				return
+			}
 		} else {
 			// Extract and parse the ID token to retrieve the claims
 			logrus.Debug("Retrieving claims from ID Token")
@@ -373,26 +379,58 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 // token endpoint, so only its payload is read and not the signature, which
 // keeps providers working whose signature cannot be verified here (HS256).
 func checkIDTokenSubject(token *oauth2.Token, subject string) error {
-	raw, _ := token.Extra("id_token").(string)
-	parts := strings.Split(raw, ".")
-	if len(parts) != 3 {
-		// none, or an encrypted one
-		return nil
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return fmt.Errorf("unable to decode the ID token: %w", err)
-	}
-	// A map, so that only the key "sub" counts: a struct field would also
-	// take "Sub" or "SUB", whichever comes last.
-	claims := map[string]interface{}{}
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		return fmt.Errorf("unable to read the ID token: %w", err)
+	claims, err := unverifiedIDTokenClaims(token)
+	if err != nil || claims == nil {
+		return err
 	}
 	if tokenSubject, _ := claims["sub"].(string); tokenSubject != subject {
 		return errors.New("the UserInfo response and the ID token name different subjects")
 	}
 	return nil
+}
+
+// checkIDTokenNonce refuses a code that was issued for another sign-in than
+// the one this browser started: its ID token carries the nonce of that other
+// sign-in. Without it, and without PKCE, a code that leaked could be redeemed
+// from anybody's browser when the claims come from the UserInfo endpoint.
+//
+// A token without a nonce is let through: a provider that leaves it out
+// worked before, and its users must not be locked out by an update.
+func checkIDTokenNonce(token *oauth2.Token, nonce *string) error {
+	claims, err := unverifiedIDTokenClaims(token)
+	if err != nil || claims == nil {
+		return err
+	}
+	tokenNonce, stated := claims["nonce"]
+	if !stated {
+		logrus.Warn("The identity provider sent an ID token without a nonce: the sign-in could not be checked against it")
+		return nil
+	}
+	if given, _ := tokenNonce.(string); nonce == nil || given != *nonce {
+		return errors.New("the ID token carries the nonce of another sign-in")
+	}
+	return nil
+}
+
+// unverifiedIDTokenClaims returns the payload of the ID token that came with
+// the code, or nil when there is none to read: no token, or an encrypted one.
+func unverifiedIDTokenClaims(token *oauth2.Token) (map[string]interface{}, error) {
+	raw, _ := token.Extra("id_token").(string)
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 {
+		return nil, nil
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, fmt.Errorf("unable to decode the ID token: %w", err)
+	}
+	// A map, so that only the exact key counts: a struct field would also
+	// take "Sub" or "SUB", whichever comes last.
+	claims := map[string]interface{}{}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return nil, fmt.Errorf("unable to read the ID token: %w", err)
+	}
+	return claims, nil
 }
 
 // nameClaims are the claims somebody's display name is taken from, best

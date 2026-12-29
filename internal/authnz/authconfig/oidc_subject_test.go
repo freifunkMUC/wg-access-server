@@ -88,3 +88,44 @@ func TestIDTokenSubjectIsTheClaimSub(t *testing.T) {
 	assert.Error(t, checkIDTokenSubject(token(`{"Sub":"alice"}`), "alice"), "no claim 'sub' at all")
 	assert.Error(t, checkIDTokenSubject(token(`{"sub":7}`), "alice"))
 }
+
+// With the claims from the UserInfo endpoint no ID token is verified, so the
+// nonce of the one that came with the code is all that ties the code to the
+// sign-in this browser started.
+func TestOIDCCallbackChecksTheNonceWithUserInfo(t *testing.T) {
+	tests := []struct {
+		name      string
+		nonce     func(own string) string
+		noNonce   bool
+		noIDToken bool
+		status    int
+	}{
+		{name: "the nonce of this sign-in", nonce: func(own string) string { return own }, status: http.StatusSeeOther},
+		{name: "the nonce of another sign-in", nonce: func(string) string { return "nonce-from-another-session" }, status: http.StatusBadGateway},
+		{name: "an empty nonce", nonce: func(string) string { return "" }, status: http.StatusBadGateway},
+		{name: "a provider that leaves the nonce out", noNonce: true, status: http.StatusSeeOther},
+		{name: "a provider without an ID token", noIDToken: true, status: http.StatusSeeOther},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			idp, provider, runtime, router := newOIDCFlowWith(t, func(config *OIDCConfig) {
+				config.ClaimsFromIDToken = false
+			})
+			state, nonce, cookies := doLogin(t, provider, runtime)
+			if tt.nonce != nil {
+				idp.tokenNonce = tt.nonce(nonce)
+			}
+			idp.noNonce = tt.noNonce
+			idp.noIDToken = tt.noIDToken
+			idp.userInfo = map[string]interface{}{"sub": "test-subject"}
+
+			rec := doCallback(t, router, state, cookies)
+
+			require.Equal(t, tt.status, rec.Code, "body: %s", rec.Body.String())
+			if tt.status != http.StatusSeeOther {
+				assert.Empty(t, rec.Result().Cookies(), "nobody is signed in")
+			}
+		})
+	}
+}
