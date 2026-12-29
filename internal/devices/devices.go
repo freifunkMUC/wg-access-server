@@ -454,6 +454,10 @@ func (d *DeviceManager) RecordMetadata(updates []storage.MetadataUpdate) error {
 	return d.storage.RecordMetadata(updates)
 }
 
+// routeSyncer is what the interfaces of wg-embed offer on top of
+// WireGuardInterface: it adds the routes again that the kernel dropped.
+type routeSyncer interface{ SyncRoutes() error }
+
 func (d *DeviceManager) sync() error {
 	devices, err := d.ListAllDevices()
 	if err != nil {
@@ -510,6 +514,14 @@ func (d *DeviceManager) sync() error {
 		}
 		if err := d.wg.AddPeer(device.PublicKey, device.PresharedKey, d.allowedIPs(device)); err != nil {
 			logrus.Warn(fmt.Errorf("failed to add device during sync: %s: %w", device.Name, err))
+		}
+	}
+
+	// The kernel drops the routes of an interface that goes down, and with
+	// every peer in place nothing above would put them back.
+	if routes, ok := d.wg.(routeSyncer); ok {
+		if err := routes.SyncRoutes(); err != nil {
+			logrus.Warn(fmt.Errorf("failed to bring the routes up to date during sync: %w", err))
 		}
 	}
 
