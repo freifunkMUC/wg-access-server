@@ -16,7 +16,6 @@ import Typography from '@mui/material/Typography';
 import AddIcon from '@mui/icons-material/Add';
 import { observer } from 'mobx-react';
 import React from 'react';
-import { box_keyPair, randomBytes } from 'tweetnacl-ts';
 import { grpc } from '../Api';
 import { AppState } from '../AppState';
 import { InfoRes } from '../sdk/server_pb';
@@ -31,6 +30,7 @@ import Box from '@mui/material/Box';
 import { Warning } from '@mui/icons-material';
 import { ImportExportDelete } from './ImportExportDelete';
 import { errorMessage } from '../Util';
+import { generateKeyPair, generatePresharedKey } from '../WireGuardKeys';
 
 interface Props {
   onAdd: () => void;
@@ -65,7 +65,6 @@ export const AddDevice = observer(function AddDevice({ onAdd, onRefresh }: Props
   const submit = async (event: React.SubmitEvent) => {
     event.preventDefault();
 
-    const keypair = box_keyPair();
     let publicKey: string;
     let privateKey: string;
     if (devicePublicKey) {
@@ -75,12 +74,11 @@ export const AddDevice = observer(function AddDevice({ onAdd, onRefresh }: Props
       privateKey = 'pleaseReplaceThisPrivatekey';
       setShowMobile(false);
     } else {
-      publicKey = window.btoa(String.fromCharCode(...Array.from(new Uint8Array(keypair.publicKey))));
-      privateKey = window.btoa(String.fromCharCode(...Array.from(new Uint8Array(keypair.secretKey))));
+      ({ publicKey, privateKey } = generateKeyPair());
       setShowMobile(true);
     }
 
-    const presharedKey = usePresharedKey ? window.btoa(String.fromCharCode(...Array.from(randomBytes(32)))) : '';
+    const presharedKey = usePresharedKey ? generatePresharedKey() : '';
 
     try {
       const device = await grpc.devices.addDevice({
