@@ -415,6 +415,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Configuration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#while-the-identity-provider-is-unreachable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        While the identity provider is unreachable
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -863,6 +880,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Configuration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#while-the-identity-provider-is-unreachable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        While the identity provider is unreachable
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1246,6 +1280,10 @@ config file (config.yaml).</p>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">my-org/vpn-admins</span>
 <span class="w">    </span><span class="nt">adminUsers</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[]</span>
 </code></pre></div>
+<h3 id="while-the-identity-provider-is-unreachable">While the identity provider is unreachable<a class="headerlink" href="#while-the-identity-provider-is-unreachable" title="Permanent link"> ¶</a></h3>
+<p>The server starts even if an OIDC or GitLab provider does not answer. It logs an error, and the
+sign-in asks the provider again until it has answered; until then it replies with <code>503</code>. A wrong
+<code>issuer</code> or <code>baseURL</code> shows up the same way, so check the log after changing it.</p>
 <h2 id="profile-pictures">Profile pictures<a class="headerlink" href="#profile-pictures" title="Permanent link"> ¶</a></h2>
 <p>The account button can show the picture an OIDC provider sends in the <code>picture</code> claim. It is off by
 default: the browser loads the picture from where the claim points, so that host sees the address of
