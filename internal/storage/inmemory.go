@@ -332,6 +332,13 @@ func (s *InMemoryStorage) SaveUser(user *User) error {
 			stored.TotpSecret = previous.TotpSecret
 			stored.TotpEnabledAt = previous.TotpEnabledAt
 			stored.TotpRecovery = previous.TotpRecovery
+			// with the step a code was last accepted at, or the code
+			// that just signed somebody in would do so again
+			stored.TotpLastStep = previous.TotpLastStep
+		}
+		if stored.WebauthnChallenge == "" {
+			stored.WebauthnChallenge = previous.WebauthnChallenge
+			stored.WebauthnChallengeUntil = previous.WebauthnChallengeUntil
 		}
 	}
 	s.users[user.Subject] = &stored

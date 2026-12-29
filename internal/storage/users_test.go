@@ -191,3 +191,67 @@ func TestUserDisabled(t *testing.T) {
 		})
 	}
 }
+
+// A sign-in writes the user again, with what the provider said. It carries
+// neither a second factor nor a passkey exchange, and must leave both as they
+// are on every backend: forgetting the step a code was last accepted at makes
+// the code that just signed somebody in work again.
+func TestSavingAUserKeepsTheSecondFactorState(t *testing.T) {
+	backends := map[string]string{
+		"memory":   "memory://",
+		"sqlite3":  "sqlite3://" + filepath.Join(t.TempDir(), "users.db"),
+		"postgres": os.Getenv("WG_TEST_POSTGRES_URI"),
+		"mysql":    os.Getenv("WG_TEST_MYSQL_URI"),
+	}
+
+	for name, uri := range backends {
+		if uri == "" {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			s, err := NewStorage(uri)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Open(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+
+			subject := "second-factor-state-" + name
+			t.Cleanup(func() { _ = s.DeleteUser(subject) })
+			signIn := func() {
+				t.Helper()
+				if err := s.SaveUser(&User{Subject: subject, Provider: "simple", Name: "Alice", LastLogin: time.Now()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			signIn()
+			enabled := time.Now().UTC().Truncate(time.Second)
+			if err := s.SetUserTOTP(subject, TOTPState{Secret: "JBSWY3DPEHPK3PXP", EnabledAt: &enabled, Recovery: "aa,bb", LastStep: 59952324}); err != nil {
+				t.Fatal(err)
+			}
+			until := time.Now().Add(time.Minute).UTC().Truncate(time.Second)
+			if err := s.SetWebauthnChallenge(subject, `{"challenge":"AAAA"}`, &until); err != nil {
+				t.Fatal(err)
+			}
+
+			signIn()
+
+			user, err := s.GetUser(subject)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if user.TotpLastStep != 59952324 {
+				t.Errorf("last step = %d after signing in again, want it kept", user.TotpLastStep)
+			}
+			if user.TotpSecret != "JBSWY3DPEHPK3PXP" || user.TotpRecovery != "aa,bb" || user.TotpEnabledAt == nil {
+				t.Errorf("the second factor changed: %q %q %v", user.TotpSecret, user.TotpRecovery, user.TotpEnabledAt)
+			}
+			if user.WebauthnChallenge != `{"challenge":"AAAA"}` || user.WebauthnChallengeUntil == nil {
+				t.Errorf("the passkey exchange was forgotten: %q %v", user.WebauthnChallenge, user.WebauthnChallengeUntil)
+			}
+		})
+	}
+}
