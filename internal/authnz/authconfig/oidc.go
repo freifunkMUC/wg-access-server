@@ -2,6 +2,8 @@ package authconfig
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -49,6 +51,19 @@ type OIDCConfig struct {
 	PictureOrigins []string `yaml:"pictureOrigins"`
 }
 
+// DefaultOIDCName is what the users of 'auth.oidc' carry as their provider
+// when it was given no name. Under 'auth.multiple' the key is the default.
+const DefaultOIDCName = "OIDC"
+
+// name is never empty: an empty provider name is what a device from before
+// devices named their provider carries, and says nothing about anybody.
+func (c *OIDCConfig) name() string {
+	if c.Name == "" {
+		return DefaultOIDCName
+	}
+	return c.Name
+}
+
 func (c *OIDCConfig) Provider() *authruntime.Provider {
 	c.Scopes = ensureScopes(c.Scopes, c.EmailDomains)
 
@@ -62,12 +77,12 @@ func (c *OIDCConfig) Provider() *authruntime.Provider {
 	// the next sign-in asks again.
 	discovery := &oidcDiscovery{config: c}
 	if _, err := discovery.connect(); err != nil {
-		logrus.Errorf("OIDC provider %q: %v; trying again at the next sign-in", c.Name, err)
+		logrus.Errorf("OIDC provider %q: %v; trying again at the next sign-in", c.name(), err)
 	}
 
 	return &authruntime.Provider{
 		Type: OIDCAuthProvider,
-		Name: c.Name,
+		Name: c.name(),
 		Invoke: func(w http.ResponseWriter, r *http.Request, runtime *authruntime.ProviderRuntime) {
 			connection, err := discovery.connect()
 			if err != nil {
@@ -236,7 +251,22 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 			return
 		}
 
+		// The provider sends an error instead of a code when the sign-in
+		// was not completed there - somebody pressed "cancel", or may not
+		// use this application. There is nothing to exchange then.
+		if reason := r.FormValue("error"); reason != "" {
+			logrus.Infof("OIDC sign-in was not completed: %s", reason)
+			http.Error(w, "The sign-in with the identity provider was not completed", http.StatusForbidden)
+			return
+		}
+
 		authCode := r.FormValue("code")
+
+		// The calls to the provider below get the timeout the discovery
+		// has. Without one a provider that accepts the connection and then
+		// says nothing holds the sign-in, and a connection, until the
+		// browser gives up.
+		ctx := oidc.ClientContext(r.Context(), &http.Client{Timeout: discoveryTimeout})
 
 		// 6. Client requests a response using the Authorization Code at the Token Endpoint.
 		// 7. Client receives a response that contains an ID Token and Access Token in the response body.
@@ -244,7 +274,7 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 		if s.Verifier != nil {
 			exchangeOptions = append(exchangeOptions, oauth2.VerifierOption(*s.Verifier))
 		}
-		oauth2Token, err := oauthConfig.Exchange(r.Context(), authCode, exchangeOptions...)
+		oauth2Token, err := oauthConfig.Exchange(ctx, authCode, exchangeOptions...)
 		if err != nil {
 			signInFailed(w, fmt.Errorf("unable to exchange tokens: %w", err))
 			return
@@ -255,7 +285,7 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 		if !c.ClaimsFromIDToken {
 			// Use the UserInfo endpoint to retrieve the claims
 			logrus.Debug("Retrieving claims from UserInfo endpoint")
-			info, err := provider.UserInfo(r.Context(), oauthConfig.TokenSource(r.Context(), oauth2Token))
+			info, err := provider.UserInfo(ctx, oauthConfig.TokenSource(ctx, oauth2Token))
 			if err != nil {
 				signInFailed(w, fmt.Errorf("unable to get UserInfo: %w", err))
 				return
@@ -267,6 +297,19 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 				signInFailed(w, fmt.Errorf("unable to unmarshal claims from UserInfo JSON: %w", err))
 				return
 			}
+			// The claim the identity is built from below, not info.Subject:
+			// a struct field also takes a key spelled "Sub".
+			userInfoSubject, _ := oidcClaims["sub"].(string)
+			if err := checkIDTokenSubject(oauth2Token, userInfoSubject); err != nil {
+				signInFailed(w, err)
+				return
+			}
+			// No ID token is verified here, but the one that came with the
+			// code still says which sign-in the code belongs to.
+			if err := checkIDTokenNonce(oauth2Token, s.Nonce); err != nil {
+				signInFailed(w, err)
+				return
+			}
 		} else {
 			// Extract and parse the ID token to retrieve the claims
 			logrus.Debug("Retrieving claims from ID Token")
@@ -276,7 +319,7 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 				return
 			}
 			// Parse and verify ID Token payload
-			idToken, err := verifier.Verify(r.Context(), rawIDToken)
+			idToken, err := verifier.Verify(ctx, rawIDToken)
 			if err != nil {
 				signInFailed(w, fmt.Errorf("failed to verify ID token: %w", err))
 				return
@@ -331,15 +374,13 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 		}
 
 		// Build the authnz Identity for the user, they are now considered logged in
-		var subject string
-		if sub, ok := oidcClaims["sub"].(string); ok {
-			subject = sub
-		} else {
+		subject, _ := oidcClaims["sub"].(string)
+		if subject == "" {
 			signInFailed(w, errors.New("no 'sub' claim returned from authorization provider"))
 			return
 		}
 		identity := &authsession.Identity{
-			Provider: c.Name,
+			Provider: c.name(),
 			Subject:  subject,
 			Claims:   *claims,
 			Picture:  pictureURL(oidcClaims, c.PictureOrigins),
@@ -359,6 +400,65 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 
 		runtime.Done(w, r)
 	}
+}
+
+// checkIDTokenSubject holds the UserInfo response against the ID token, when
+// there is one (OpenID Connect Core 5.3.2). The token came straight from the
+// token endpoint, so only its payload is read and not the signature, which
+// keeps providers working whose signature cannot be verified here (HS256).
+func checkIDTokenSubject(token *oauth2.Token, subject string) error {
+	claims, err := unverifiedIDTokenClaims(token)
+	if err != nil || claims == nil {
+		return err
+	}
+	if tokenSubject, _ := claims["sub"].(string); tokenSubject != subject {
+		return errors.New("the UserInfo response and the ID token name different subjects")
+	}
+	return nil
+}
+
+// checkIDTokenNonce refuses a code that was issued for another sign-in than
+// the one this browser started: its ID token carries the nonce of that other
+// sign-in. Without it, and without PKCE, a code that leaked could be redeemed
+// from anybody's browser when the claims come from the UserInfo endpoint.
+//
+// A token without a nonce is let through: a provider that leaves it out
+// worked before, and its users must not be locked out by an update.
+func checkIDTokenNonce(token *oauth2.Token, nonce *string) error {
+	claims, err := unverifiedIDTokenClaims(token)
+	if err != nil || claims == nil {
+		return err
+	}
+	tokenNonce, stated := claims["nonce"]
+	if !stated {
+		logrus.Warn("The identity provider sent an ID token without a nonce: the sign-in could not be checked against it")
+		return nil
+	}
+	if given, _ := tokenNonce.(string); nonce == nil || given != *nonce {
+		return errors.New("the ID token carries the nonce of another sign-in")
+	}
+	return nil
+}
+
+// unverifiedIDTokenClaims returns the payload of the ID token that came with
+// the code, or nil when there is none to read: no token, or an encrypted one.
+func unverifiedIDTokenClaims(token *oauth2.Token) (map[string]interface{}, error) {
+	raw, _ := token.Extra("id_token").(string)
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 {
+		return nil, nil
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, fmt.Errorf("unable to decode the ID token: %w", err)
+	}
+	// A map, so that only the exact key counts: a struct field would also
+	// take "Sub" or "SUB", whichever comes last.
+	claims := map[string]interface{}{}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return nil, fmt.Errorf("unable to read the ID token: %w", err)
+	}
+	return claims, nil
 }
 
 // nameClaims are the claims somebody's display name is taken from, best
@@ -443,6 +543,10 @@ func verifyEmailDomain(allowedDomains []string, email string) (string, bool) {
 func evaluateClaimMapping(claimMapping map[string]ruleExpression, oidcClaims map[string]interface{}) (*authsession.Claims, error) {
 	claims := &authsession.Claims{}
 	for claimName, rule := range claimMapping {
+		if missing, ok := missingClaim(rule, oidcClaims); ok {
+			logrus.Warnf("The rule of claim '%s' names the claim '%s', which the identity provider did not send: the rule does not apply to this sign-in", claimName, missing)
+			continue
+		}
 		result, err := rule.Evaluate(oidcClaims)
 		if err != nil {
 			return nil, err
@@ -469,6 +573,10 @@ func evaluatePolicyMapping(claims *authsession.Claims, policyMapping map[string]
 	sort.Strings(names)
 
 	for _, name := range names {
+		if missing, ok := missingClaim(policyMapping[name], oidcClaims); ok {
+			logrus.Warnf("The rule of policy '%s' names the claim '%s', which the identity provider did not send: the rule does not apply to this sign-in", name, missing)
+			continue
+		}
 		result, err := policyMapping[name].Evaluate(oidcClaims)
 		if err != nil {
 			return fmt.Errorf("failed to evaluate the rule of policy '%s': %w", name, err)
@@ -481,6 +589,23 @@ func evaluatePolicyMapping(claims *authsession.Claims, policyMapping map[string]
 		}
 	}
 	return nil
+}
+
+// missingClaim returns a claim the rule names and the provider did not send.
+// Providers leave out what is empty - somebody in no group has no 'groups' -
+// and such a rule cannot be worked out. It is then taken as not matched,
+// whatever it says: putting an empty list in place of the claim would turn a
+// negated rule into a yes, and hand out what the rule guards.
+func missingClaim(rule ruleExpression, oidcClaims map[string]interface{}) (string, bool) {
+	if rule.EvaluableExpression == nil {
+		return "", false
+	}
+	for _, name := range rule.Vars() {
+		if _, sent := oidcClaims[name]; !sent {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 type ruleExpression struct {

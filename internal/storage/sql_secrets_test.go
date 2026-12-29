@@ -71,3 +71,56 @@ func TestPostgresConnectionStringQuotesValues(t *testing.T) {
 		t.Errorf("without a port: host=%q port=%d, want db.example.com:5432", config.Host, config.Port)
 	}
 }
+
+// The parameters of the storage URI must arrive whatever their order. With
+// more than one, everything after the first "&" became part of the first
+// value: "?application_name=wg&sslmode=verify-full" asked for no sslmode at
+// all, and the connection went on without checking the server's certificate.
+func TestPostgresConnectionStringKeepsEveryParameter(t *testing.T) {
+	for _, query := range []string{
+		"sslmode=verify-full",
+		"sslmode=verify-full&application_name=wg%20access",
+		"application_name=wg%20access&sslmode=verify-full",
+		"application_name=wg%20access&sslmode=verify-full&connect_timeout=5",
+	} {
+		u := &url.URL{Scheme: "postgres", User: url.UserPassword("wgas", "secret"), Host: "db.example.com:5432", Path: "/wgas", RawQuery: query}
+		config, err := pgx.ParseConfig(pgconn(u))
+		if err != nil {
+			t.Errorf("?%s: %v", query, err)
+			continue
+		}
+		if config.TLSConfig == nil || config.TLSConfig.InsecureSkipVerify || config.TLSConfig.ServerName != "db.example.com" {
+			t.Errorf("?%s: the certificate of the server is not verified", query)
+		}
+		if len(config.Fallbacks) != 0 {
+			t.Errorf("?%s: the connection may fall back to %d other ways to connect", query, len(config.Fallbacks))
+		}
+		if strings.Contains(query, "application_name") && config.RuntimeParams["application_name"] != "wg access" {
+			t.Errorf("?%s: application_name = %q", query, config.RuntimeParams["application_name"])
+		}
+	}
+
+	// a parameter cannot bring another one along in its value
+	u := &url.URL{Scheme: "postgres", User: url.UserPassword("wgas", "secret"), Host: "db.example.com:5432", Path: "/wgas", RawQuery: "sslmode=verify-full&application_name=x%20sslmode%3Ddisable"}
+	config, err := pgx.ParseConfig(pgconn(u))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.TLSConfig == nil || config.TLSConfig.InsecureSkipVerify {
+		t.Error("a value of one parameter turned the verification off")
+	}
+}
+
+// A parameter that cannot be read used to be left out with a warning, and the
+// connection made without the check it asked for.
+func TestAPostgresURIWithUnreadableParametersIsRefused(t *testing.T) {
+	for _, query := range []string{"sslmode=verify-full;sslrootcert=/ca.pem", "sslmode=verify-full&password=geheim%zz"} {
+		_, err := NewStorage("postgresql://wg:geheim@db/wg?" + query)
+		if err == nil {
+			t.Fatalf("%q was accepted", query)
+		}
+		if strings.Contains(err.Error(), "geheim") {
+			t.Errorf("the error shows a password: %v", err)
+		}
+	}
+}

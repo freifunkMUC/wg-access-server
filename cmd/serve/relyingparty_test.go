@@ -11,7 +11,7 @@ import (
 
 // relyingPartyWarning is what the warning is recognised by, whatever else the
 // sentence says.
-const relyingPartyWarning = "vpn.externalHost is not set"
+const relyingPartyWarning = "externalHost is not set"
 
 func hasRelyingPartyWarning(hook *test.Hook) bool {
 	for _, message := range warnings(hook) {

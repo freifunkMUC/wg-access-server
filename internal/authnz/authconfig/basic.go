@@ -1,6 +1,7 @@
 package authconfig
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -55,16 +56,22 @@ func basicAuthLogin(c *BasicAuthConfig, runtime *authruntime.ProviderRuntime, th
 		}
 
 		// A request without any credentials is the browser asking for the
-		// challenge, not a failed attempt. A username too long to be
-		// anybody's is not kept or logged either.
-		attempted := u != "" && len(u) <= maxUsernameLength
+		// challenge, not a failed attempt. A username or a password too
+		// long to be anybody's is not kept, logged or hashed either.
+		attempted := u != "" && len(u) <= maxUsernameLength && len(p) <= maxPasswordLength
 		var ok bool
+		var mark string
 		if attempted {
-			var done bool
-			ok, done = throttle.checkPassword(r.Context(), u, r.RemoteAddr, func() bool {
+			var err error
+			ok, err = throttle.checkPassword(r.Context(), u, r.RemoteAddr, func() bool {
+				mark = passwordMark(runtime, u)
 				return checkCreds(c.Users, u, p, runtime)
 			})
-			if !done {
+			if err != nil {
+				if errors.Is(err, errTooManyChecks) {
+					tooManyChecks(w)
+					_, _ = fmt.Fprintln(w, tooManyChecksText)
+				}
 				return
 			}
 		}
@@ -87,16 +94,25 @@ func basicAuthLogin(c *BasicAuthConfig, runtime *authruntime.ProviderRuntime, th
 				return
 			}
 
+			if refuseUnmarked(r, u, mark) {
+				http.Error(w, markUnreadText, http.StatusServiceUnavailable)
+				return
+			}
 			throttle.recordSuccess(u)
-			err := runtime.SetSession(w, r, &authsession.AuthSession{
+			session := &authsession.AuthSession{
 				Identity: &authsession.Identity{
 					Provider: BasicAuthProvider,
 					Subject:  u,
 					Name:     u,
 					Email:    "", // basic auth has no email
 				},
-			})
+			}
+			err := runtime.SetSession(w, r, session)
 			if err == nil {
+				if passwordChangedSince(w, r, runtime, session, mark) {
+					http.Error(w, passwordChangedText, http.StatusForbidden)
+					return
+				}
 				runtime.Done(w, r)
 				return
 			}
@@ -151,7 +167,16 @@ func checkCreds(users []string, username string, password string, stored *Provid
 			if u != username {
 				continue
 			}
-			if hash, from := passwordOf(stored, username); hash != "" && from == configured {
+			hash, from, err := passwordOf(stored, username)
+			if err != nil {
+				// Not the configured entry instead: it may be the password
+				// this user replaced. Nobody's password is right until the
+				// storage says which one counts.
+				logrus.Error(fmt.Errorf("failed to read the password of %q, refusing the sign-in: %w", username, err))
+				checkhtpasswd(dummyHash, password)
+				return false
+			}
+			if hash != "" && SameEntry(from, configured) {
 				return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 			}
 			return checkhtpasswd(configured, password)
@@ -166,9 +191,9 @@ func checkCreds(users []string, username string, password string, stored *Provid
 // ProviderRuntime is named here rather than imported into every caller.
 type ProviderRuntime = authruntime.ProviderRuntime
 
-func passwordOf(runtime *ProviderRuntime, subject string) (string, string) {
+func passwordOf(runtime *ProviderRuntime, subject string) (string, string, error) {
 	if runtime == nil {
-		return "", ""
+		return "", "", nil
 	}
 	return runtime.Password(subject)
 }
@@ -193,6 +218,10 @@ func parsehtpassword(user string) (string, string, bool) {
 }
 
 func checkhtpasswd(required string, given string) bool {
+	// here as well: this is also how a signed-in user's password is checked
+	if len(given) > maxPasswordLength {
+		return false
+	}
 	if encoded, err := htpasswd.AcceptBcrypt(required); encoded != nil && err == nil {
 		return encoded.MatchesPassword(given)
 	}

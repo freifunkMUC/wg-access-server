@@ -49,11 +49,20 @@ backend for that setup. MySQL also supports multiple replicas.
 If you have pgbouncer running in front of PostgreSQL, make sure it is running in "Session pooling" mode,
 as the more aggressive modes like "Transaction Pooling" break LISTEN/NOTIFY which we rely on.
 They also break the session-level advisory lock that keeps replicas from assigning the same VPN
-address to two devices created at the same time.
+address to two devices created at the same time. A replica behind a pooler in transaction mode starts
+without a warning and hears of no change; it then only catches up with the reading of all devices that
+every SQL backend does every 30 seconds.
+
+Every SQL backend reads the devices again every 30 seconds, whatever it heard, and a reading that fails
+is tried again after 5 seconds. A notification that was lost, or a database that was away when one
+arrived, therefore delays a change on that replica instead of dropping it.
 
 Example connection string:
 
 - `postgresql://user:password@localhost:5432/database?sslmode=disable`
+
+Further parameters are separated by `&` and may come in any order, for example
+`?sslmode=verify-full&connect_timeout=5`.
 
 #### What the replicas send each other
 
@@ -80,6 +89,18 @@ talks to all of them through [this golang driver](https://github.com/go-sql-driv
 Example connection string:
 
 - `mysql://user:password@localhost:3306/database?tls=false`
+
+MySQL and MariaDB compare names without regard to case, so a user cannot have a device `NAS`
+beside a device `nas` there: the second name is refused as taken.
+
+#### Several replicas on MySQL
+
+MySQL has nothing like `LISTEN`/`NOTIFY`, so a replica is not told what another one changed. The
+replica that takes a request applies it at once. The others read the devices again every 30
+seconds: a new device, a deleted one, a replaced key or a lifted block reaches them within that
+time, and so does the DNS zone. What is checked on every request - sessions, API tokens, whether
+somebody's access was revoked - is read from the database each time and holds everywhere at once.
+If a deletion has to reach every replica within a second, use PostgreSQL.
 
 !!! note "MySQL: list columns become text"
 
@@ -145,7 +166,9 @@ Take a backup before upgrading, as with any database.
 You can migrate your registered devices, API tokens and users - with the passwords they set for
 themselves, their second factors and their passkeys - between backends using the
 `wg-access-server migrate <src> <dest>` command. Stop the server first: devices added while the
-migration runs are left behind.
+migration runs are left behind. The command can be run again, for example after it failed half
+way: users, API tokens and passkeys that are already in the destination stay as they are, devices
+are written again, and whether somebody's access was revoked is carried over.
 
 The migrate command was added in `v0.3.0` and is provided on a _best effort_ level. As an open source
 project any community support here is warmly welcomed.

@@ -2,6 +2,7 @@ package authconfig
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,7 +18,8 @@ func TestParallelLoginsAreDelayedLikeSequentialOnes(t *testing.T) {
 	slept := recordSleeps(t)
 	handler, _ := simpleAuthHandler(t, "alice", "s3cret")
 
-	const requests = 10
+	// as many as are let in at once; more would be refused
+	requests := maxChecksPerTurn
 	start := make(chan struct{})
 	var group sync.WaitGroup
 	for range requests {
@@ -47,37 +49,37 @@ func TestParallelLoginsAreDelayedLikeSequentialOnes(t *testing.T) {
 
 func TestOtherClientsDoNotQueue(t *testing.T) {
 	throttle := newLoginThrottle()
-	release, ok := throttle.takeTurn(context.Background(), turnKey{"alice", clientKey("192.0.2.1:1000")})
-	if !ok {
+	turn, err := throttle.takeTurn(context.Background(), turnKey{"alice", clientKey("192.0.2.1:1000")})
+	if err != nil {
 		t.Fatal("no turn for the first request")
 	}
-	defer release()
+	defer turn.release()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	good, done := throttle.checkPassword(ctx, "alice", "192.0.2.2:1000", func() bool { return true })
-	if !good || !done {
-		t.Errorf("a client at another address was held up: ok=%v done=%v", good, done)
+	good, err := throttle.checkPassword(ctx, "alice", "192.0.2.2:1000", func() bool { return true })
+	if !good || err != nil {
+		t.Errorf("a client at another address was held up: ok=%v err=%v", good, err)
 	}
 }
 
 func TestClientGivingUpWhileQueued(t *testing.T) {
 	throttle := newLoginThrottle()
-	release, _ := throttle.takeTurn(context.Background(), turnKey{"alice", clientKey("192.0.2.1:1")})
+	turn, _ := throttle.takeTurn(context.Background(), turnKey{"alice", clientKey("192.0.2.1:1")})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, done := throttle.checkPassword(ctx, "alice", "192.0.2.1:2", func() bool {
+	_, err := throttle.checkPassword(ctx, "alice", "192.0.2.1:2", func() bool {
 		t.Error("the password was checked out of turn")
 		return false
 	})
-	if done {
-		t.Error("an abandoned request reports a check")
+	if !errors.Is(err, errGivenUp) {
+		t.Errorf("an abandoned request reports %v, want %v", err, errGivenUp)
 	}
 
-	release()
-	if len(throttle.turns) != 0 {
-		t.Errorf("%d queue entries left behind", len(throttle.turns))
+	turn.release()
+	if len(throttle.turns) != 0 || len(throttle.clients)+len(throttle.waiting) != 0 || throttle.checks != 0 {
+		t.Errorf("left behind: %d queue entries, %d clients, %d checks", len(throttle.turns), len(throttle.clients)+len(throttle.waiting), throttle.checks)
 	}
 }
 

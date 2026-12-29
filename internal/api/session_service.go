@@ -102,9 +102,10 @@ func (s *SessionService) currentID(ctx context.Context) string {
 
 func mapSession(session *storage.Session, current string) *proto.Session {
 	return &proto.Session{
-		Id:         session.ID,
-		UserAgent:  session.UserAgent,
-		RemoteAddr: session.RemoteAddr,
+		Id: session.ID,
+		// rows written before these were cleaned on the way in
+		UserAgent:  storage.ValidText(session.UserAgent),
+		RemoteAddr: storage.ValidText(session.RemoteAddr),
 		CreatedAt:  timeToTimestamp(&session.CreatedAt),
 		LastSeenAt: timeToTimestamp(&session.LastSeenAt),
 		ExpiresAt:  timeToTimestamp(&session.ExpiresAt),

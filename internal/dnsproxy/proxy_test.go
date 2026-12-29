@@ -7,13 +7,11 @@ import (
 	"testing"
 	"time"
 
-	lru "github.com/hashicorp/golang-lru/v2"
-
 	"github.com/miekg/dns"
 )
 
 // testCache returns a response cache for tests.
-func testCache(t *testing.T) *lru.Cache[string, cachedResponse] {
+func testCache(t *testing.T) *responseCache {
 	t.Helper()
 	c, err := newResponseCache(DefaultCacheSize)
 	if err != nil {
@@ -181,7 +179,7 @@ func TestDNSProxy_Lookup(t *testing.T) {
 	t.Run("Cache hit", func(t *testing.T) {
 		msg := new(dns.Msg)
 		msg.SetQuestion("example.com.", dns.TypeA)
-		proxy.cache.Add(makekey(msg), cachedResponse{response: msg, expiresAt: time.Now().Add(time.Minute)})
+		proxy.cache.put(makekey(msg), msg, time.Now().Add(time.Minute))
 
 		resp, err := proxy.Lookup(msg)
 		if err != nil {
@@ -267,74 +265,6 @@ func TestDNSProxy_CacheResponse(t *testing.T) {
 	})
 }
 
-func TestPurgeECS(t *testing.T) {
-	newECS := func() *dns.EDNS0_SUBNET {
-		return &dns.EDNS0_SUBNET{
-			Code:          dns.EDNS0SUBNET,
-			Family:        1,
-			SourceNetmask: 24,
-			Address:       net.IPv4(192, 0, 2, 0),
-		}
-	}
-	newCookie := func() *dns.EDNS0_COOKIE {
-		return &dns.EDNS0_COOKIE{Code: dns.EDNS0COOKIE, Cookie: "24a5ac1223344556"}
-	}
-	countECS := func(m *dns.Msg) int {
-		opt := m.IsEdns0()
-		if opt == nil {
-			return 0
-		}
-		n := 0
-		for _, o := range opt.Option {
-			if o.Option() == dns.EDNS0SUBNET {
-				n++
-			}
-		}
-		return n
-	}
-	newMsg := func(options ...dns.EDNS0) *dns.Msg {
-		m := new(dns.Msg)
-		m.SetQuestion("example.com.", dns.TypeA)
-		m.SetEdns0(1232, false)
-		opt := m.IsEdns0()
-		opt.Option = append(opt.Option, options...)
-		return m
-	}
-
-	t.Run("no EDNS0 at all", func(t *testing.T) {
-		m := new(dns.Msg)
-		m.SetQuestion("example.com.", dns.TypeA)
-		purgeECS(m) // must not panic
-	})
-
-	t.Run("no ECS option", func(t *testing.T) {
-		m := newMsg(newCookie())
-		purgeECS(m)
-		if got := len(m.IsEdns0().Option); got != 1 {
-			t.Fatalf("expected 1 remaining option, got %d", got)
-		}
-	})
-
-	t.Run("single ECS option", func(t *testing.T) {
-		m := newMsg(newECS())
-		purgeECS(m)
-		if got := countECS(m); got != 0 {
-			t.Fatalf("expected 0 ECS options, got %d", got)
-		}
-	})
-
-	t.Run("multiple ECS options are all removed", func(t *testing.T) {
-		m := newMsg(newECS(), newECS(), newCookie(), newECS())
-		purgeECS(m)
-		if got := countECS(m); got != 0 {
-			t.Fatalf("expected 0 ECS options, got %d", got)
-		}
-		if got := len(m.IsEdns0().Option); got != 1 {
-			t.Fatalf("expected 1 remaining non-ECS option, got %d", got)
-		}
-	})
-}
-
 func TestMinTTL(t *testing.T) {
 	newA := func(ttl uint32) dns.RR {
 		return &dns.A{
@@ -411,7 +341,7 @@ func TestDNSProxy_ServeDNSKeepsUpstreamRcode(t *testing.T) {
 			// Serve the answer from the cache so the test needs no upstream.
 			upstream := new(dns.Msg)
 			upstream.SetRcode(query, tt.rcode)
-			proxy.cache.Add(makekey(query), cachedResponse{response: upstream, expiresAt: time.Now().Add(time.Minute)})
+			proxy.cache.put(makekey(query), upstream, time.Now().Add(time.Minute))
 
 			recorder := &responseRecorder{}
 			proxy.ServeDNS(recorder, query)

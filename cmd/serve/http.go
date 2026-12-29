@@ -44,6 +44,24 @@ const (
 	idleTimeout       = 2 * time.Minute
 )
 
+// writeTimeout ends a response whose client stopped reading it, which none of
+// the above does. It runs from the start of the request, so it has to leave
+// room for reading it, for a sign-in waiting its turn (a minute at most) and
+// for sending the web UI over a slow line. A variable for the tests.
+var writeTimeout = 5 * time.Minute
+
+// newServer returns a server with the timeouts above.
+func newServer(address string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              address,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+	}
+}
+
 // newRouter builds the web server: the endpoints anyone may reach, and
 // behind the authentication middleware the API and the web UI.
 // policiesOf returns the access policies the identity provider put somebody
@@ -77,18 +95,22 @@ func twoFactorIssuer(conf *config.AppConfig) string {
 }
 
 // storedPasswords lets the built-in providers check a password a user set for
-// themselves. A user who never signed in, or a storage that cannot be read,
-// simply has none - the configured entry then decides, as it did before.
+// themselves. A user who never signed in simply has none - the configured
+// entry then decides. A storage that cannot be read is not that case: the
+// configured entry may be the very password somebody replaced.
 type storedPasswords struct {
 	storage storage.Storage
 }
 
-func (s storedPasswords) UserPassword(subject string) (string, string) {
+func (s storedPasswords) UserPassword(subject string) (string, string, error) {
 	user, err := s.storage.GetUser(subject)
-	if err != nil || user == nil {
-		return "", ""
+	if errors.Is(err, storage.ErrUserNotFound) || (err == nil && user == nil) {
+		return "", "", nil
 	}
-	return user.PasswordHash, user.PasswordFrom
+	if err != nil {
+		return "", "", err
+	}
+	return user.PasswordHash, user.PasswordFrom, nil
 }
 
 func recordLogin(storageBackend storage.Storage, deviceManager *devices.DeviceManager) func(*authsession.Identity) {
@@ -137,6 +159,12 @@ func checkLogin(storageBackend storage.Storage) func(*authsession.Identity) erro
 				Detail: fmt.Sprintf("the subject %q signed in through %q but an admin revoked their access", identity.Subject, identity.Provider),
 			}
 		}
+		// MySQL and MariaDB compare text without regard to case, accents or
+		// characters that do not print, so the row found may be somebody
+		// else's. Signing in as them would hand over their devices.
+		if err == nil && user.Subject != identity.Subject {
+			return notTheSameSubject(identity, user.Subject)
+		}
 		switch {
 		// a row an admin made for somebody who never signed in names no
 		// provider; the devices have to say, as for no row at all
@@ -148,6 +176,9 @@ func checkLogin(storageBackend storage.Storage) func(*authsession.Identity) erro
 				return fmt.Errorf("failed to read the devices of %q to check the sign-in: %w", identity.Subject, err)
 			}
 			for _, device := range devices {
+				if device.Owner != identity.Subject {
+					return notTheSameSubject(identity, device.Owner)
+				}
 				known = append(known, device.OwnerProvider)
 			}
 		default:
@@ -166,6 +197,15 @@ func checkLogin(storageBackend storage.Storage) func(*authsession.Identity) erro
 			}
 		}
 		return nil
+	}
+}
+
+// notTheSameSubject refuses a sign-in whose subject the database takes for
+// one it already knows, although the two are not the same string.
+func notTheSameSubject(identity *authsession.Identity, stored string) error {
+	return &authruntime.RefusedError{
+		Reason: "This account cannot be told apart from another one here. Ask an admin.",
+		Detail: fmt.Sprintf("the subject %q signed in through %q is not the same as the stored %q, but the database compares them as equal", identity.Subject, identity.Provider, stored),
 	}
 }
 
@@ -243,6 +283,8 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 	var passkeys *users.Passkeys
 	if conf.Auth.ConfiguredEntries() > 0 {
 		passwords = users.NewPasswords(storageBackend, conf.Auth.ConfiguredEntry, authconfig.PasswordMatches)
+		passwords.UseSameEntry(authconfig.SameEntry)
+		noteOwnAdminPassword(conf, storageBackend)
 		// The issuer is what an authenticator app lists the account under.
 		twoFactor = users.NewTwoFactor(storageBackend, passwords, twoFactorIssuer(conf))
 		passkeys = users.NewPasskeys(storageBackend,
@@ -284,6 +326,7 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 		DeviceManager: deviceManager,
 		Tokens:        tokens,
 		Sessions:      browserSessions,
+		Claims:        claims,
 		Passwords:     passwords,
 		TwoFactor:     twoFactor,
 		Passkeys:      passkeys,
@@ -296,7 +339,9 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 	// Static website
 	site.PathPrefix("/").Handler(web.Router())
 
-	return router, nil
+	// around the router rather than in it: the router answers some requests
+	// itself, before any of its middleware runs
+	return limitRequestBodies(router), nil
 }
 
 // listenAndServe serves the web UI until a signal arrives or a listener fails.
@@ -311,13 +356,7 @@ func listenAndServe(conf *config.AppConfig, handler http.Handler, stopBackground
 	if conf.HttpEnabled {
 		address := fmt.Sprintf("%s:%d", conf.HttpHost, conf.Port)
 
-		httpSrv = &http.Server{
-			Addr:              address,
-			Handler:           handler,
-			ReadHeaderTimeout: readHeaderTimeout,
-			ReadTimeout:       readTimeout,
-			IdleTimeout:       idleTimeout,
-		}
+		httpSrv = newServer(address, handler)
 
 		go func() {
 			logrus.Infof("Web UI listening on http://%v", address)
@@ -343,15 +382,8 @@ func listenAndServe(conf *config.AppConfig, handler http.Handler, stopBackground
 			return fmt.Errorf("failed to load TLS certificate: %w", err)
 		}
 
-		httpsSrv = &http.Server{
-			Addr:      httpsAddress,
-			Handler:   handler,
-			TLSConfig: tlsConfig,
-			// see readHeaderTimeout
-			ReadHeaderTimeout: readHeaderTimeout,
-			ReadTimeout:       readTimeout,
-			IdleTimeout:       idleTimeout,
-		}
+		httpsSrv = newServer(httpsAddress, handler)
+		httpsSrv.TLSConfig = tlsConfig
 
 		go func() {
 			logrus.Infof("Web UI listening on https://%v", httpsAddress)

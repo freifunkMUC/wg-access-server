@@ -157,3 +157,20 @@ func TestConnectAddsADevice(t *testing.T) {
 		t.Errorf("got %d devices after adding one", len(listed.Msg.Items))
 	}
 }
+
+// What the API answers is personal: devices with their keys, sessions,
+// recovery codes. It says so to every cache on the way, whatever the answer.
+func TestAPIAnswersAreNotToBeStored(t *testing.T) {
+	api := Router(&Services{
+		Config:        &config.AppConfig{},
+		DeviceManager: devices.New(noopWireGuardInterface{}, storage.NewMemoryStorage(), "10.44.0.0/24", ""),
+		Wg:            noopWireGuardInterface{},
+	})
+	for _, path := range []string{protoconnect.DevicesListDevicesProcedure, "/no/such/procedure"} {
+		recorder := httptest.NewRecorder()
+		api.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, nil))
+		if got := recorder.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control %q, want no-store", path, got)
+		}
+	}
+}

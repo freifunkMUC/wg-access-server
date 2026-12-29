@@ -1,12 +1,16 @@
 package api
 
 import (
+	"bufio"
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -224,6 +228,148 @@ func TestCrossSiteRequestsAreRefused(t *testing.T) {
 		if got := send(tc.method, tc.path, tc.site, tc.contentType, tc.body); got != tc.want {
 			t.Errorf("%s: status %d, want %d", tc.name, got, tc.want)
 		}
+	}
+}
+
+// signInAgain signs the admin in once more, as from a second browser.
+func signInAgain(t *testing.T, base string) *http.Client {
+	t.Helper()
+	jar, _ := cookiejar.New(nil)
+	// the cookie comes with the redirect; the page behind it is not needed
+	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.PostForm(base+"/signin/simpleauth", url.Values{
+		"username": {"admin"}, "password": {"hunter2"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if len(jar.Cookies(mustParse(t, base))) == 0 {
+		t.Fatal("no session cookie after the second login")
+	}
+	return client
+}
+
+// heldRequest sends the headers of an API call and keeps its body back, the
+// way a slow client does. finish sends the body and returns the answer.
+func heldRequest(t *testing.T, base string, procedure string, authorization http.Header, body string) (finish func() (int, string)) {
+	t.Helper()
+	target := mustParse(t, base)
+	conn, err := net.Dial("tcp", target.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	head := "POST /api/" + procedure + " HTTP/1.1\r\nHost: " + target.Host + "\r\n" +
+		"Content-Type: application/json\r\nConnection: close\r\n" +
+		"Content-Length: " + strconv.Itoa(len(body)) + "\r\n"
+	for name, values := range authorization {
+		for _, value := range values {
+			head += name + ": " + value + "\r\n"
+		}
+	}
+	if _, err := conn.Write([]byte(head + "\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	// long enough for the server to have read the headers and let the
+	// request in
+	time.Sleep(500 * time.Millisecond)
+
+	return func() (int, string) {
+		t.Helper()
+		if _, err := conn.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		answer, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(answer)
+	}
+}
+
+// A request is let in when its headers arrive, and a client decides when the
+// body follows. Whatever ended the session or the token in between has to
+// hold for the request as well: it must not add a device or make a token for
+// somebody who was just signed out.
+func TestARequestHeldOpenDoesNotOutliveItsSessionOrToken(t *testing.T) {
+	base, first := startServer(t, "18094", "--enable-api-tokens", "--http-host", "127.0.0.1")
+	ctx := context.Background()
+	cookies := func(client *http.Client) http.Header {
+		header := http.Header{}
+		for _, cookie := range client.Jar.Cookies(mustParse(t, base)) {
+			header.Add("Cookie", cookie.Name+"="+cookie.Value)
+		}
+		return header
+	}
+	device := `{"name":"held","publicKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}`
+
+	// a token for the last part, made while the first session is still good
+	created, err := protoconnect.NewTokensClient(first, base+"/api", connect.WithGRPCWeb()).
+		CreateToken(ctx, connect.NewRequest(&proto.CreateTokenReq{Name: "script"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the same check lets a request through whose session is still good
+	status, answer := heldRequest(t, base, "proto.Devices/AddDevice", cookies(first),
+		`{"name":"kept","publicKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="}`)()
+	if status != http.StatusOK {
+		t.Fatalf("a held request of a session that is still good: status %d %s, want %d", status, answer, http.StatusOK)
+	}
+
+	addDevice := heldRequest(t, base, "proto.Devices/AddDevice", cookies(first), device)
+	createToken := heldRequest(t, base, "proto.Tokens/CreateToken", cookies(first), `{"name":"held"}`)
+
+	// the owner signs in elsewhere and ends every other session
+	second := signInAgain(t, base)
+	ended, err := protoconnect.NewSessionsClient(second, base+"/api", connect.WithGRPCWeb()).
+		DeleteOtherSessions(ctx, connect.NewRequest(&proto.DeleteOtherSessionsReq{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("ended %d other session(s)", ended.Msg.GetEnded())
+
+	for name, finish := range map[string]func() (int, string){"AddDevice": addDevice, "CreateToken": createToken} {
+		status, answer := finish()
+		t.Logf("held %s after the session ended: %d %s", name, status, answer)
+		if status != http.StatusUnauthorized || !strings.Contains(answer, "unauthenticated") {
+			t.Errorf("held %s after the session ended: status %d %s, want %d and the code unauthenticated", name, status, answer, http.StatusUnauthorized)
+		}
+	}
+
+	// the same for a request that came with a token which is then revoked
+	withToken := heldRequest(t, base, "proto.Devices/AddDevice", http.Header{"Authorization": {"Bearer " + created.Msg.Secret}}, device)
+	tokens := protoconnect.NewTokensClient(second, base+"/api", connect.WithGRPCWeb())
+	if _, err := tokens.DeleteToken(ctx, connect.NewRequest(&proto.DeleteTokenReq{Id: created.Msg.Token.Id})); err != nil {
+		t.Fatal(err)
+	}
+	status, answer = withToken()
+	t.Logf("held AddDevice after the token was revoked: %d %s", status, answer)
+	if status != http.StatusUnauthorized || !strings.Contains(answer, "unauthenticated") {
+		t.Errorf("held AddDevice after the token was revoked: status %d %s, want %d and the code unauthenticated", status, answer, http.StatusUnauthorized)
+	}
+
+	// nothing of it is there
+	devices, err := protoconnect.NewDevicesClient(second, base+"/api", connect.WithGRPCWeb()).
+		ListDevices(ctx, connect.NewRequest(&proto.ListDevicesReq{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, device := range devices.Msg.Items {
+		if device.Name == "held" {
+			t.Error("a request held open across the end of its session or token added a device")
+		}
+	}
+	listed, err := tokens.ListTokens(ctx, connect.NewRequest(&proto.ListTokensReq{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Msg.Items) != 0 {
+		t.Errorf("%d token(s) are left, want none: the held request made one", len(listed.Msg.Items))
 	}
 }
 

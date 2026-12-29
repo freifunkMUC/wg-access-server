@@ -52,7 +52,9 @@ auth:
     # Mark the session cookie as Secure so browsers only send it over HTTPS.
     # Defaults to false, because the web UI is also served over plain HTTP on
     # `port` - enabling this while users reach the UI over http:// silently
-    # breaks login. Turn it on when the UI is only reachable via HTTPS.
+    # breaks login. Turn it on when the UI is only reachable via HTTPS, also
+    # behind a proxy that terminates TLS. WG_SESSION_COOKIE_SECURE=true or
+    # --session-cookie-secure does the same.
     secure: false
   simple:
     # Users is a list of htpasswd encoded username:password pairs
@@ -71,6 +73,7 @@ auth:
     # the name tells the users of different providers apart, so the server refuses to start otherwise.
     # Do not rename it once people have signed in: the name is remembered with them, and a sign-in
     # through a provider of another name is refused (see "One identifier, one provider").
+    # Without a name the provider is called "OIDC" ("GitLab" for gitlab, the key under 'multiple').
     name: "My OIDC Backend"
     # Should point to the OIDC Issuer (excluding /.well-known/openid-configuration)
     issuer: "https://identity.example.com"
@@ -128,7 +131,9 @@ auth:
     baseURL: "https://mygitlab.example.com"
     clientID: "<client-id>"
     clientSecret: "<client-secret>"
-    redirectURL: "https:///wg-access-server.example.com/callback"
+    redirectURL: "https://wg-access-server.example.com/callback"
+    # Without emailDomains every account of this GitLab instance may sign in -
+    # on gitlab.com that is anybody. There is no restriction by group.
     emailDomains:
       - example.com
   github:
@@ -162,6 +167,14 @@ auth:
 The server starts even if an OIDC or GitLab provider does not answer. It logs an error, and the
 sign-in asks the provider again until it has answered; until then it replies with `503`. A wrong
 `issuer` or `baseURL` shows up the same way, so check the log after changing it.
+
+### What ties a sign-in to the browser that started it
+
+Every OIDC and GitLab sign-in sends a `nonce`, and PKCE (S256) to a provider whose discovery
+document offers it; a GitHub sign-in always sends PKCE. The ID token that comes back with the code has to carry that nonce, also when
+the claims are read from the UserInfo endpoint, and has to name the same `sub` as the UserInfo
+response. A provider that leaves the nonce out of the ID token still works; the log says so at
+every sign-in, because such a sign-in is only tied to its browser where PKCE is used.
 
 ## Profile pictures
 
@@ -217,6 +230,16 @@ when they sign in again, as an admin right does today.
 
 Somebody in no policy, and everybody signing in through basic or simple auth, keeps `vpn.allowedIPs`.
 
+**A rule over a claim the provider did not send does not apply.** Keycloak, Dex and others leave a
+claim out when it is empty, so somebody who is in no group has no `groups` claim at all. Their
+sign-in goes through, the rule counts as not matched - also a negated one such as
+`!('Guests' in groups)` - and the log names the rule and the claim. This holds for `claimMapping`
+too: no `admin`, and no claim for `accessClaim`, so a server that asks for an access claim still
+refuses them. Up to v1.6.0 such a sign-in was refused with a `400`, and the person kept the policies
+of their last sign-in. Now they are in no policy and their devices may reach `vpn.allowedIPs`. If
+that is more than a policy gives, keep people without a group out with `accessClaim`, or narrow
+`vpn.allowedIPs` to what everybody may reach.
+
 The admin page shows which policies somebody ended up in, which is how a rule is checked against
 what the provider actually sends.
 
@@ -230,17 +253,30 @@ Somebody signed in that way can now set their own instead, under *Account settin
 - What they set is kept as a bcrypt hash in the `users` table, together with the configured entry it
   was set against. While that entry is unchanged, their password is the one that counts and the
   configured one stops working.
+- While the database cannot be read, nobody listed in the config file signs in with a password and
+  no action that asks for one goes through: the server cannot tell whether the configured password
+  is still the one that counts, and does not guess.
 - **An admin editing the entry in the config file takes it back**: the stored password was set
   against an entry that is no longer there, so it is ignored and the configured password counts
   again. That is how a password is reset - there is no other way in, by design.
+- **The admin account from `adminPassword` follows the same rule**, with the configured password as
+  its entry: once the admin has set a password of their own, that one signs in and `adminPassword`
+  does not, also after a restart and on every replica. To take it back, set a *different*
+  `adminPassword` - starting again with the same one changes nothing. The server says at start when
+  the admin has a password of their own.
 - Changing it **ends every other session** of that person **and revokes their API tokens**.
   Whoever knew the old password may be holding a session, or have made a token with it.
+  A sign-in with the old password that is under way at that moment, or still waiting for its second
+  factor, gets no session either and is asked to sign in again. For the second factor that is
+  looked at before the code, so a code or recovery code is not used up by it. A second step whose
+  password was given to v1.6.0, during an upgrade, is completed as that version would have.
 - It is stored as **bcrypt**, which salts every hash itself: the salt is part of the stored string,
   so the same password set by two people does not look the same, and one precomputed set of hashes
   cannot be tried against the whole table. The configured entries are whatever an admin wrote -
   `htpasswd` also writes unsalted SHA-1 (`{SHA}`), which is why `htpasswd -nB` (bcrypt) is the one
   to use there.
-- A password set here has to be at least 10 characters. The configured entries are not held to that:
+- A password set here has to be at least 10 characters and at most 72 bytes, which is all bcrypt
+  takes. The configured entries are not held to that:
   those are an admin's business, and refusing them at sign-in would lock people out.
 - **Five wrong passwords** - here, when turning the second factor off or when replacing the recovery
   codes - stop the password from being checked for 15 minutes after the last wrong one. A stolen
@@ -270,7 +306,8 @@ as many as they like: one to carry, one in a drawer.
   enough. Further passkeys leave both alone.
 - **Registering one asks for the password**, as turning the second factor off does: a browser left
   signed in, or a stolen session, would otherwise be enough to add one and lock the owner out.
-- Removing the last one hands the account back to the password alone, and the question says so.
+- **Removing one asks for the password** too, for the same reason. Removing the last one hands the
+  account back to the password alone, and the question says so.
 - **A passkey can be renamed.** The name is the person's own label, and a drawer key that moved to a
   keyring should not have to be registered again to say so. Only the name changes: the credential
   and the sign count stay as they are, so a renamed passkey signs its owner in exactly as before.
@@ -285,12 +322,16 @@ as many as they like: one to carry, one in a drawer.
     over TLS, or behind a proxy that does; the page says so rather than offering a button that
     cannot work.
 
-Which host the passkey is bound to comes from `vpn.externalHost`. Behind a reverse proxy that is the
+Which host the passkey is bound to comes from `externalHost`. Behind a reverse proxy that is the
 name people type, which is what it has to be: the `Host` header is whatever reached the server. With
 no `externalHost` configured, the request's host is used instead, and the server says so at startup:
 a passkey registered under one name is not offered under another, so whoever registers one through a
 second name - or through a proxy that passes a different `Host` on - ends up with a credential the
 sign-in page will not ask for.
+
+The port of the site is taken from the request when `externalHost` has none, but only from a request
+for that same host. If the web UI is reached on another port than 443 through a proxy that does not
+pass the `Host` header on, write the port into `externalHost` (`vpn.example.com:8443`).
 
 ## Two-factor authentication
 
@@ -310,7 +351,10 @@ phones and servers rarely agree on the second.
   browser it was turned on in stays signed in.
 - **A code signs in once.** It is good for the current thirty second step and the one either side,
   so that phones and servers need not agree on the second, but the step it was accepted at is
-  remembered and nothing up to that step is taken again (RFC 6238 §5.2).
+  remembered and nothing up to that step is taken again (RFC 6238 §5.2). The code that turned the
+  second factor on counts as used too: the first sign-in afterwards needs the next one.
+  With several replicas the database decides which of two sign-ins with one code was first, and
+  the same holds for a recovery code and for the answer to a passkey challenge.
 - **Ten recovery codes** come with it, shown once. Each signs in once and is used up by it. Only
   their hashes are kept, so nothing here can show them again - and they are hashed with SHA-256
   rather than bcrypt, because they are long random strings and ten slow hashes per attempt would be
@@ -322,10 +366,18 @@ phones and servers rarely agree on the second.
   `user.recovery_codes`, with how many were left beforehand and never the codes themselves.
 - **Turning it off asks for the password**, so that a browser left signed in is not enough to take
   it away.
-- **An admin can remove it** for somebody whose phone is gone, from the user list under _admin_.
+- **The authenticator app and passkeys are set up and removed separately.** Turning the app off
+  leaves the passkeys, which are still asked for; somebody who started with a passkey can add the
+  app, and with it recovery codes, at any time.
+- **An admin can remove it** for somebody whose phone is gone, from the user list under _admin_:
+  the authenticator app, the recovery codes and every passkey.
   Their password alone then signs them in again, so it is as much trust as handing out a password -
   and it is recorded as `user.two_factor_reset`. It ends every session of that person and revokes
   their API tokens, and it needs the admin's web session: an API token, even an admin's, cannot do it.
+
+When the storage cannot be read at the moment of a sign-in, a second factor is asked for anyway:
+the password alone must not be enough just because the database did not answer. Until it does,
+nobody signs in with a password.
 
 The password step and the code step are two requests. Between them the browser holds a cookie that
 says whose password was right and expires after five minutes; it is not a login, and nothing reads
@@ -355,6 +407,10 @@ That is what makes a session something the server can end:
   tokens (and, for a deletion, their devices). A revoked user is also refused at the next request of
   any session that somehow survives, and at sign-in. The admin user list marks them **Access revoked**
   until a block on one of their devices is lifted.
+- **A request that was already under way** when its session or token ended is refused as well. The API
+  asks again once it has read the request, and once more before it adds a device or hands out a token,
+  so nothing is created for somebody who was just signed out. Such a request gets `unauthenticated`
+  (HTTP 401), or `permission_denied` (403) when the access of the user was revoked.
 - It takes effect **everywhere at once**: a session is read from the storage on every request, so
   there is nothing to tell the other replicas.
 
@@ -421,9 +477,21 @@ a warning in the log naming both providers.
 - Which provider somebody belongs to is the one in that row. For somebody who has not signed in
   since the row was introduced, it is the provider their devices were added through.
 - Basic and Simple Auth count as one: both check the users the configuration lists.
+- An identifier is compared exactly. MySQL and MariaDB find `alice` for `Alice`, `álice` and a few
+  more with their default collation; such a sign-in is refused rather than taken for the person
+  already there.
 - **Renaming a provider** - the `name` of an `oidc`, `gitlab` or `github` backend - makes everybody
   who signed in through it somebody of another provider. Keep the name. Deleting a user in the web
   UI frees their identifier, along with their devices and their API tokens.
+- **A provider without a `name`** runs under a default: `OIDC` for `auth.oidc`, `GitLab` for
+  `auth.gitlab`, and the key for a provider under `auth.multiple`. Up to v1.6.0 `auth.oidc` and
+  every `gitlab` provider without a name stored their users with no provider at all, which this
+  check cannot tell from "unknown". Their users are recorded under the default at their next
+  sign-in, and their sessions and API tokens keep working as long as only one provider is without a
+  name. Write the default into the configuration as its `name`, so that it stays - exactly the
+  default: under it the sessions and API tokens from before keep working, as long as it is the only
+  provider that has no name or its default as name. Under any other name they are refused, and the
+  API tokens have to be made again.
 
 ### How long access outlasts a removal
 
@@ -437,6 +505,7 @@ UI - the configuration or the identity provider:
 | Change | Web session | API token |
 | --- | --- | --- |
 | Removed from `simple.users`/`basic.users` | Refused at the next request after the server was restarted with the new configuration | Same |
+| Identity provider removed from the configuration, or renamed | Refused at the next request after the server was restarted with the new configuration; works again when the provider is put back | Same |
 | Admin rights taken away: `adminUsername` changed (Simple/Basic) | At the next request after the server was restarted with the new value | Same |
 | Demoted, removed from a group or `accessClaim` withdrawn at an OIDC provider, GitHub organization or team | Stays valid until `sessionStore.maxAge`, with the claims it had at sign-in (`accessClaim` is checked against those) | Stays valid until it expires, with the claims of the session that created it |
 
@@ -446,7 +515,8 @@ them sooner, revoke their access in the web UI, and remove them at the provider 
 If a demotion at the identity provider has to take effect within a set time, shorten
 `sessionStore.maxAge` (for example `24h`: users sign in once a day) and set `apiTokenMaxLifetime` to
 match (`24h`). Then neither a session nor a token can outlast the claims of its sign-in by more than
-that. Scripts using a token have to be given a new one that often.
+that. Both apply to what already exists: a session or a token older than the new value stops
+working with the restart. Scripts using a token have to be given a new one that often.
 
 ## API tokens
 
@@ -485,6 +555,8 @@ token has admin rights - except manage the account itself (see below). It works 
 - **A token cannot manage the account.** Changing the password, setting up or turning off the second
   factor, replacing the recovery codes, adding, renaming or removing a passkey, ending sessions and,
   for an admin's token, removing somebody else's second factor are refused with `permission_denied`.
+  So is deleting a user who has a second factor or a password of their own, because that forgets
+  both; an admin's token still deletes everybody else, such as the users of an identity provider.
   Otherwise a leaked token could become the account: set a second factor its owner does not have, or
   sign them out of the browser they would notice it from.
   Listing sessions and passkeys still works, it changes nothing.
@@ -543,14 +615,30 @@ Parallel requests do not shorten the wait: for each username, one client address
 one password check at a time and further requests queue behind it. Clients at other addresses are not
 queued behind them. Behind a reverse proxy, set `trustedProxies`; otherwise all clients share the
 proxy's address and therefore one queue, so that somebody sending many requests for a username delays
-everybody else signing in with it.
+everybody else signing in with it. The same holds for everybody behind one NAT address and for one IPv6
+/64 - which, with the default `vpn.cidrv6`, is all VPN clients reaching the web UI over IPv6.
+
+The queues are short. Three requests for one username from one client address are let in. Over all
+usernames, one client address may have eight requests at their password check and sixteen that are held
+back - sitting in the delay after failed attempts, or queued behind such a request. The two are counted
+apart, so that guesses being delayed do not keep out somebody at the same address who has nothing to
+wait for. In total 256 requests are let in, and one waits a minute at most. One beyond that is
+answered with `429 Too Many Requests` and a `Retry-After` header **without its password being checked**:
+it is not a failed attempt, costs nobody a guess and does not lengthen the delay. Somebody sharing an
+address with a person sending such requests can therefore be asked to try again, or wait up to half a
+minute, but no longer. A request whose client has gone away is dropped from the queue unchecked.
+
+When requests are refused because of the limits of one address, the log says so, at most once a minute,
+and names `trustedProxies`: an address that sends that much is usually a reverse proxy that is not
+listed there, so that all of its clients are taken for one.
 
 The second step is different: after 10 wrong codes or passkeys it is refused for 15 minutes after the
 last wrong one, and the right password does not give the attempts back. A delay alone is not enough
 there, because six digits are only a million guesses and parallel requests all wait at once. Only
 somebody who knows the password can use up these attempts, so the limit cannot lock anybody else out.
 
-Usernames longer than 256 bytes are refused without being counted or logged.
+Usernames longer than 256 bytes and passwords longer than 1024 bytes are refused without being checked,
+counted or logged.
 
 There is deliberately no lockout after N wrong passwords: it would let anyone keep the admin account
 locked simply by failing to log in on purpose. The failure counters are also kept per username rather than per client

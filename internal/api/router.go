@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/freifunkMUC/wg-access-server/internal/apitokens"
+	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
 	"github.com/freifunkMUC/wg-access-server/internal/branding"
 	"github.com/freifunkMUC/wg-access-server/internal/config"
 	"github.com/freifunkMUC/wg-access-server/internal/devices"
@@ -31,6 +32,9 @@ type Services struct {
 	DeviceManager *devices.DeviceManager
 	Tokens        *apitokens.Manager
 	Sessions      *websessions.Manager
+	// Claims is the check every request passes in the middleware; the API
+	// asks it again before it acts, see stillAllowed.
+	Claims authsession.ClaimsMiddleware
 	// Passwords is nil when no built-in provider is configured: there is then
 	// no password here to change.
 	Passwords *users.Passwords
@@ -44,8 +48,14 @@ type Services struct {
 // Router serves the API through connectrpc. Besides its own protocol,
 // Connect speaks gRPC-Web - which is what the web UI's client uses.
 func Router(deps *Services) http.Handler {
+	stillAllowed := deps.stillAllowed()
+	interceptors := []connect.Interceptor{connect.UnaryInterceptorFunc(logInterceptor)}
+	if stillAllowed != nil {
+		// after the log interceptor, so that a refusal is logged like any other
+		interceptors = append(interceptors, stillAllowedInterceptor(stillAllowed))
+	}
 	options := connect.WithHandlerOptions(
-		connect.WithInterceptors(connect.UnaryInterceptorFunc(logInterceptor)),
+		connect.WithInterceptors(interceptors...),
 		connect.WithRecover(recoverHandler),
 		connect.WithReadMaxBytes(maxRequestBytes),
 	)
@@ -53,7 +63,7 @@ func Router(deps *Services) http.Handler {
 	router := mux.NewRouter()
 	for _, register := range []func() (string, http.Handler){
 		func() (string, http.Handler) {
-			return protoconnect.NewDevicesHandler(&DeviceService{DeviceManager: deps.DeviceManager}, options)
+			return protoconnect.NewDevicesHandler(&DeviceService{DeviceManager: deps.DeviceManager, StillAllowed: stillAllowed}, options)
 		},
 		func() (string, http.Handler) {
 			return protoconnect.NewUsersHandler(&UserService{
@@ -66,7 +76,7 @@ func Router(deps *Services) http.Handler {
 			}, options)
 		},
 		func() (string, http.Handler) {
-			return protoconnect.NewTokensHandler(&TokenService{Tokens: deps.Tokens, Enabled: deps.Config.EnableAPITokens}, options)
+			return protoconnect.NewTokensHandler(&TokenService{Tokens: deps.Tokens, Enabled: deps.Config.EnableAPITokens, StillAllowed: stillAllowed}, options)
 		},
 		func() (string, http.Handler) {
 			return protoconnect.NewSessionsHandler(&SessionService{Sessions: deps.Sessions}, options)
@@ -87,7 +97,12 @@ func Router(deps *Services) http.Handler {
 		router.PathPrefix(path).Handler(handler)
 	}
 
-	return router
+	// Answers carry devices with their keys, sessions and recovery codes.
+	// Neither a cache nor the browser's own history should keep them.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		router.ServeHTTP(w, r)
+	})
 }
 
 // logInterceptor reports failures with the trace id of the request.

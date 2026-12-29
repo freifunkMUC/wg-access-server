@@ -60,6 +60,7 @@ type Storage interface {
 	// whole rows for that is what made every creation wait for the entire
 	// table - while holding the allocation lock.
 	Addresses() ([]string, error)
+	// Get returns one device, or ErrDeviceNotFound.
 	Get(owner string, name string) (*Device, error)
 	GetByPublicKey(publicKey string) (*Device, error)
 	Delete(device *Device) error
@@ -78,6 +79,9 @@ type Storage interface {
 	Close() error
 	Open() error
 }
+
+// ErrDeviceNotFound is a device that Get was asked for and that is not there.
+var ErrDeviceNotFound = errors.New("device not found")
 
 // ErrUserNotFound is somebody who has never signed in.
 var ErrUserNotFound = errors.New("user not found")
@@ -109,6 +113,15 @@ type UserStorage interface {
 	// are still unused. They only ever change together. The user has to
 	// exist.
 	SetUserTOTP(subject string, state TOTPState) error
+	// UseTOTPStep remembers the time step a code was accepted at, and says
+	// whether it did: only for a confirmed second factor, and only for a step
+	// after the last one. It is one statement, so that of two sign-ins with
+	// the same code - on one replica or on two - exactly one is told yes.
+	UseTOTPStep(subject string, step int64) (bool, error)
+	// UseRecoveryCode replaces the unused recovery codes by what is left
+	// after one was used, and says whether it did: only while they are still
+	// what the caller read. Like UseTOTPStep it settles who was first.
+	UseRecoveryCode(subject string, before string, after string) (bool, error)
 	// SetUserDisabled says whether somebody may sign in. Disabling creates
 	// the user when they never signed in, so that an admin can keep out
 	// somebody who owns devices; enabling one that is not there does nothing.
@@ -358,12 +371,9 @@ func (d *Device) AccessAllowed(at time.Time) bool {
 func NewStorage(uri string) (Storage, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
-		// url.Error contains the full uri including the password
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-		return nil, fmt.Errorf("error parsing storage uri: %w", err)
+		// Neither the error nor its cause may be passed on: both quote the
+		// part of the uri that did not parse, which is where the password is.
+		return nil, errors.New("error parsing storage uri: it is not a valid URL - special characters in the password, such as ?, # or /, have to be percent-encoded")
 	}
 
 	switch u.Scheme {
@@ -373,13 +383,30 @@ func NewStorage(uri string) (Storage, error) {
 	case "postgresql":
 		fallthrough
 	case "postgres":
+		// Left out, an sslmode that cannot be read would mean a connection
+		// without the check it asks for. The error does not quote the query,
+		// which may hold a password.
+		if _, err := url.ParseQuery(u.RawQuery); err != nil {
+			return nil, errors.New("the parameters of the storage URI cannot be read: separate them with '&' and percent-encode special characters")
+		}
 		fallthrough
 	case "mysql":
 		fallthrough
 	case "sqlite3":
-		logrus.Infof("Storing data in SQL backend at %s", u.Redacted())
+		logrus.Infof("Storing data in SQL backend at %s", describeStorage(u))
 		return NewSqlStorage(u), nil
 	}
 
-	return nil, fmt.Errorf("unknown storage backend %s", u.Redacted())
+	return nil, fmt.Errorf("unknown storage backend %q", u.Scheme)
+}
+
+// describeStorage names a storage for the log: where it is, without whatever
+// may hold credentials. Hiding the password of the user part is not enough -
+// a connection parameter can carry one too, and a password with an unencoded
+// "/" ends up in the host and the path.
+func describeStorage(u *url.URL) string {
+	if strings.Contains(u.Path, "@") || strings.Contains(u.RawQuery, "@") {
+		return u.Scheme + ": (not shown: the URI has an @ after the host, so the password probably holds a character that has to be percent-encoded)"
+	}
+	return u.Scheme + "://" + u.Host + u.Path
 }

@@ -92,6 +92,10 @@ type InfoRes struct {
 	RecoveryCodesLeft int32 `protobuf:"varint,23,opt,name=recovery_codes_left,json=recoveryCodesLeft,proto3" json:"recovery_codes_left,omitempty"`
 	// how many passkeys this session's account has registered
 	Passkeys int32 `protobuf:"varint,24,opt,name=passkeys,proto3" json:"passkeys,omitempty"`
+	// whether an authenticator app is one of its second factors. With a passkey
+	// alone two_factor_enabled is set and this is not: there are no codes and
+	// no recovery codes then, and the app can still be set up.
+	AuthenticatorAppEnabled bool `protobuf:"varint,30,opt,name=authenticator_app_enabled,json=authenticatorAppEnabled,proto3" json:"authenticator_app_enabled,omitempty"`
 	// the longest an API token may live, counted from its creation. Unset: no
 	// cap. The UI offers no expiry beyond it.
 	ApiTokenMaxLifetime *durationpb.Duration `protobuf:"bytes,25,opt,name=api_token_max_lifetime,json=apiTokenMaxLifetime,proto3" json:"api_token_max_lifetime,omitempty"`
@@ -302,6 +306,13 @@ func (x *InfoRes) GetPasskeys() int32 {
 	return 0
 }
 
+func (x *InfoRes) GetAuthenticatorAppEnabled() bool {
+	if x != nil {
+		return x.AuthenticatorAppEnabled
+	}
+	return false
+}
+
 func (x *InfoRes) GetApiTokenMaxLifetime() *durationpb.Duration {
 	if x != nil {
 		return x.ApiTokenMaxLifetime
@@ -404,7 +415,7 @@ var File_server_proto protoreflect.FileDescriptor
 const file_server_proto_rawDesc = "" +
 	"\n" +
 	"\fserver.proto\x12\x05proto\x1a\x1egoogle/protobuf/wrappers.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x0fbuildinfo.proto\"\t\n" +
-	"\aInfoReq\"\x9a\n" +
+	"\aInfoReq\"\xd6\n" +
 	"\n" +
 	"\aInfoRes\x12\x1d\n" +
 	"\n" +
@@ -435,7 +446,8 @@ const file_server_proto_rawDesc = "" +
 	"\x17password_change_enabled\x18\x15 \x01(\bR\x15passwordChangeEnabled\x12,\n" +
 	"\x12two_factor_enabled\x18\x16 \x01(\bR\x10twoFactorEnabled\x12.\n" +
 	"\x13recovery_codes_left\x18\x17 \x01(\x05R\x11recoveryCodesLeft\x12\x1a\n" +
-	"\bpasskeys\x18\x18 \x01(\x05R\bpasskeys\x12N\n" +
+	"\bpasskeys\x18\x18 \x01(\x05R\bpasskeys\x12:\n" +
+	"\x19authenticator_app_enabled\x18\x1e \x01(\bR\x17authenticatorAppEnabled\x12N\n" +
 	"\x16api_token_max_lifetime\x18\x19 \x01(\v2\x19.google.protobuf.DurationR\x13apiTokenMaxLifetime\x12*\n" +
 	"\x11user_display_name\x18\x1a \x01(\tR\x0fuserDisplayName\x12#\n" +
 	"\ruser_provider\x18\x1b \x01(\tR\fuserProvider\x12+\n" +

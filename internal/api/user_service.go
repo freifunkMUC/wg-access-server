@@ -14,6 +14,7 @@ import (
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authconfig"
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
 	"github.com/freifunkMUC/wg-access-server/internal/devices"
+	"github.com/freifunkMUC/wg-access-server/internal/storage"
 	"github.com/freifunkMUC/wg-access-server/internal/users"
 	"github.com/freifunkMUC/wg-access-server/internal/websessions"
 	"github.com/freifunkMUC/wg-access-server/proto/proto"
@@ -67,18 +68,36 @@ func (d *UserService) DeleteUser(ctx context.Context, request *connect.Request[p
 		return nil, errNotAdmin()
 	}
 
-	// The ways in first: the tokens and the sessions are access, the devices
-	// are what it is for. The tokens are revoked even while tokens are
+	// Deleting somebody forgets their second factor and the password they
+	// set, and the configured password signs them in again. That is what an
+	// API token may not do to anybody (see ResetTwoFactor), so a token only
+	// deletes users who have neither - everybody of an identity provider.
+	if authsession.APIToken(ctx) != "" && d.TwoFactor != nil {
+		guarded, err := d.TwoFactor.Guards(req.Name)
+		if err != nil {
+			return nil, internalError(ctx, err, "failed to delete user")
+		}
+		if guarded {
+			return nil, connect.NewError(connect.CodePermissionDenied,
+				errors.New("this user has a second factor or a password of their own, which an API token cannot remove: delete them in the web UI"))
+		}
+	}
+
+	// The ways in first: the sessions and the tokens are access, the devices
+	// are what it is for. In this order, because each can make the next: a
+	// session makes tokens, and both add devices. What makes something is
+	// gone before the things it made are collected, so nothing is made
+	// behind the collection. The tokens are revoked even while tokens are
 	// disabled, so that enabling them again cannot bring back the tokens of a
 	// deleted user.
-	if d.Tokens != nil {
-		if _, err := d.Tokens.DeleteForOwner(req.Name); err != nil {
+	if d.Sessions != nil {
+		if _, err := d.Sessions.EndAllForOwner(req.Name); err != nil {
 			return nil, internalError(ctx, err, "failed to delete user")
 		}
 	}
 
-	if d.Sessions != nil {
-		if _, err := d.Sessions.EndAllForOwner(req.Name); err != nil {
+	if d.Tokens != nil {
+		if _, err := d.Tokens.DeleteForOwner(req.Name); err != nil {
 			return nil, internalError(ctx, err, "failed to delete user")
 		}
 	}
@@ -135,20 +154,21 @@ func (d *UserService) RevokeAccess(ctx context.Context, request *connect.Request
 		return nil, internalError(ctx, err, "failed to revoke the access of the user")
 	}
 
-	if d.Tokens != nil {
-		deleted, err := d.Tokens.DeleteForOwner(req.GetName())
-		if err != nil {
-			return nil, internalError(ctx, err, "failed to revoke the access of the user")
-		}
-		res.TokensDeleted = int32(deleted)
-	}
-
+	// the sessions before the tokens they can make, as in DeleteUser
 	if d.Sessions != nil {
 		ended, err := d.Sessions.EndAllForOwner(req.GetName())
 		if err != nil {
 			return nil, internalError(ctx, err, "failed to revoke the access of the user")
 		}
 		res.SessionsEnded = int32(ended)
+	}
+
+	if d.Tokens != nil {
+		deleted, err := d.Tokens.DeleteForOwner(req.GetName())
+		if err != nil {
+			return nil, internalError(ctx, err, "failed to revoke the access of the user")
+		}
+		res.TokensDeleted = int32(deleted)
 	}
 
 	blocked, err := d.DeviceManager.BlockDevicesForUser(req.GetName())
@@ -172,6 +192,9 @@ func (d *UserService) RevokeAccess(ctx context.Context, request *connect.Request
 // configured entries are not checked against it, because those are an admin's
 // business and not ours to refuse at sign-in.
 const minPasswordLength = 10
+
+// maxPasswordBytes is all that bcrypt, which stores the password, takes.
+const maxPasswordBytes = 72
 
 // ChangePassword replaces the password of whoever is asking. Only the built-in
 // providers have one to change - with an identity provider the password is
@@ -199,6 +222,11 @@ func (d *UserService) ChangePassword(ctx context.Context, request *connect.Reque
 	if len(req.GetNewPassword()) < minPasswordLength {
 		return nil, connect.NewError(connect.CodeInvalidArgument,
 			fmt.Errorf("the new password has to be at least %d characters", minPasswordLength))
+	}
+	// Said here: the hash refuses a longer one, and that was an internal error.
+	if len(req.GetNewPassword()) > maxPasswordBytes {
+		return nil, connect.NewError(connect.CodeInvalidArgument,
+			fmt.Errorf("the new password can be at most %d bytes long", maxPasswordBytes))
 	}
 
 	if err := d.Passwords.Change(user.Subject, req.GetCurrentPassword(), req.GetNewPassword()); err != nil {
@@ -378,6 +406,10 @@ func (d *UserService) DisableTwoFactor(ctx context.Context, request *connect.Req
 		if errors.Is(err, users.ErrWrongPassword) {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("that is not your password"))
 		}
+		if errors.Is(err, users.ErrNoTwoFactor) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				errors.New("no authenticator app is set up; a passkey is removed in the list of passkeys"))
+		}
 		return nil, internalError(ctx, err, "failed to turn the second factor off")
 	}
 
@@ -482,7 +514,7 @@ func (d *UserService) ListPasskeys(ctx context.Context, _ *connect.Request[proto
 	for _, passkey := range passkeys {
 		items = append(items, &proto.Passkey{
 			Id:         passkey.ID,
-			Name:       passkey.Name,
+			Name:       storage.ValidText(passkey.Name),
 			CreatedAt:  timeToTimestamp(&passkey.CreatedAt),
 			LastUsedAt: timeToTimestamp(passkey.LastUsedAt),
 		})
@@ -553,7 +585,7 @@ func (d *UserService) FinishPasskey(ctx context.Context, request *connect.Reques
 
 	return connect.NewResponse(&proto.Passkey{
 		Id:        passkey.ID,
-		Name:      passkey.Name,
+		Name:      storage.ValidText(passkey.Name),
 		CreatedAt: timeToTimestamp(&passkey.CreatedAt),
 	}), nil
 }
@@ -581,7 +613,7 @@ func (d *UserService) RenamePasskey(ctx context.Context, request *connect.Reques
 
 	return connect.NewResponse(&proto.Passkey{
 		Id:         passkey.ID,
-		Name:       passkey.Name,
+		Name:       storage.ValidText(passkey.Name),
 		CreatedAt:  timeToTimestamp(&passkey.CreatedAt),
 		LastUsedAt: timeToTimestamp(passkey.LastUsedAt),
 	}), nil
@@ -595,6 +627,18 @@ func (d *UserService) DeletePasskey(ctx context.Context, request *connect.Reques
 		return nil, err
 	}
 	if err := refuseAPIToken(ctx); err != nil {
+		return nil, err
+	}
+
+	// The password, as for adding one and for turning the codes off: a
+	// session alone - a browser left signed in, a cookie that got out - must
+	// not be enough to take a second factor away. A request without one is
+	// from a page loaded before this was asked, and is not a wrong guess.
+	if request.Msg.GetPassword() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument,
+			errors.New("your password is needed to remove a passkey: reload the page and try again"))
+	}
+	if err := d.verifyPassword(ctx, user.Subject, request.Msg.GetPassword()); err != nil {
 		return nil, err
 	}
 
@@ -656,7 +700,7 @@ func errNoSecondFactorHere() error {
 func mapUser(u *devices.User) *proto.User {
 	return &proto.User{
 		Name:          u.Name,
-		DisplayName:   u.DisplayName,
+		DisplayName:   storage.ValidText(u.DisplayName),
 		LastLogin:     timeToTimestamp(u.LastLogin),
 		Policies:      u.Policies,
 		TwoFactor:     u.TwoFactor,

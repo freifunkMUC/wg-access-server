@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
 	"github.com/freifunkMUC/wg-access-server/internal/traces"
 
 	"github.com/gorilla/mux"
 	"github.com/gorilla/sessions"
+	"github.com/sirupsen/logrus"
 )
 
 type Provider struct {
@@ -33,8 +36,9 @@ type ProviderBranding struct {
 type Passwords interface {
 	// UserPassword returns the stored bcrypt hash and the configured entry
 	// that was in effect when it was set. Both empty means the user has set
-	// no password of their own - which is the normal case.
-	UserPassword(subject string) (hash string, from string)
+	// no password of their own - which is the normal case. An error means
+	// that this could not be found out, which is not the same.
+	UserPassword(subject string) (hash string, from string, err error)
 }
 
 // TwoFactor is the second factor of the built-in sign-in. Nil when nothing
@@ -94,9 +98,9 @@ func (p *ProviderRuntime) UsePasswords(passwords Passwords) {
 
 // Password returns the stored password of a user and the configured entry it
 // was set against. Without a store, nobody has one.
-func (p *ProviderRuntime) Password(subject string) (hash string, from string) {
+func (p *ProviderRuntime) Password(subject string) (hash string, from string, err error) {
 	if p.passwords == nil {
-		return "", ""
+		return "", "", nil
 	}
 	return p.passwords.UserPassword(subject)
 }
@@ -187,7 +191,31 @@ func (p *ProviderRuntime) HasOtherProviders() bool {
 	return p.otherProviders
 }
 
+// maxStoredLength is how long a display name or an email address may be: the
+// size of the columns they are kept in.
+const maxStoredLength = 255
+
+// storable cuts what an identity provider says about somebody down to what
+// every storage backend keeps. A name of 300 characters does not fit the
+// column on MySQL, and PostgreSQL takes no NUL in a text; the write of the
+// user then failed while the sign-in went on, so the access policies of the
+// sign-in before stayed in force.
+func storable(value string) string {
+	value = strings.ReplaceAll(value, "\x00", "")
+	if utf8.RuneCountInString(value) > maxStoredLength {
+		value = string([]rune(value)[:maxStoredLength])
+	}
+	return value
+}
+
 func (p *ProviderRuntime) SetSession(w http.ResponseWriter, r *http.Request, s *authsession.AuthSession) error {
+	// here, because every provider passes through and what is stored - the
+	// session, the user, the devices - takes the name and the email from it
+	if s.Identity != nil {
+		s.Identity.Name = storable(s.Identity.Name)
+		s.Identity.Email = storable(s.Identity.Email)
+	}
+
 	if s.Identity != nil && p.checkLogin != nil {
 		if err := p.checkLogin(s.Identity); err != nil {
 			return err
@@ -196,6 +224,23 @@ func (p *ProviderRuntime) SetSession(w http.ResponseWriter, r *http.Request, s *
 
 	if err := authsession.SetSession(p.store, p.browserSessions, r, w, s); err != nil {
 		return err
+	}
+
+	// Asked once more now that the session exists. Revoking somebody's access
+	// marks them first and ends their sessions after, so a sign-in that passed
+	// the check above just before the mark can store its session just after
+	// the sessions were ended - and it would work again the day the block is
+	// lifted. Whoever is refused here was marked before this session existed,
+	// so nothing else ends it.
+	if s.Identity != nil && p.checkLogin != nil {
+		if err := p.checkLogin(s.Identity); err != nil {
+			if endErr := p.browserSessions.End(s.ID); endErr != nil {
+				traces.Logger(r.Context()).Error(fmt.Errorf("failed to end the session of a sign-in that was refused: %w", endErr))
+			}
+			// the cookie is on its way already; this takes it back
+			_ = authsession.ClearSession(p.store, p.browserSessions, r, w)
+			return err
+		}
 	}
 
 	// A session without an identity is a provider keeping state in the middle
@@ -208,6 +253,18 @@ func (p *ProviderRuntime) SetSession(w http.ResponseWriter, r *http.Request, s *
 
 func (p *ProviderRuntime) GetSession(r *http.Request) (*authsession.AuthSession, error) {
 	return authsession.GetSession(p.store, p.browserSessions, r)
+}
+
+// TakeBack ends a session that SetSession has just started for this request
+// and withdraws its cookie, for a sign-in that turns out not to stand.
+func (p *ProviderRuntime) TakeBack(w http.ResponseWriter, r *http.Request, s *authsession.AuthSession) {
+	if s.ID != "" && p.browserSessions != nil {
+		if err := p.browserSessions.End(s.ID); err != nil {
+			logrus.Error(fmt.Errorf("failed to end a session that must not stand: %w", err))
+		}
+	}
+	w.Header().Del("Set-Cookie")
+	_ = p.ClearSession(w, r)
 }
 
 func (p *ProviderRuntime) ClearSession(w http.ResponseWriter, r *http.Request) error {

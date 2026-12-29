@@ -1,8 +1,12 @@
 package authconfig
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gorilla/sessions"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authruntime"
@@ -12,9 +16,9 @@ import (
 // password and the configured entry it was set against.
 type storedPasswords map[string][2]string
 
-func (s storedPasswords) UserPassword(subject string) (string, string) {
+func (s storedPasswords) UserPassword(subject string) (string, string, error) {
 	entry := s[subject]
-	return entry[0], entry[1]
+	return entry[0], entry[1], nil
 }
 
 func runtimeWith(passwords storedPasswords) *authruntime.ProviderRuntime {
@@ -129,5 +133,76 @@ func TestHasPassword(t *testing.T) {
 		if got := HasPassword(provider); got != want {
 			t.Errorf("HasPassword(%q) = %v, want %v", provider, got, want)
 		}
+	}
+}
+
+// An entry the server hashes itself, the admin's, is another string at every
+// start and on every replica. The stored password belongs to the configured
+// password then, not to one of its hashes.
+func TestAStoredPasswordOutlivesANewHashOfTheSameConfiguredPassword(t *testing.T) {
+	earlier := testHash(t, "the-configured-one")
+	now := testHash(t, "the-configured-one")
+	RememberGeneratedEntry(now, "the-configured-one")
+	users := []string{"admin:" + now}
+	runtime := runtimeWith(storedPasswords{"admin": {bcryptOf(t, "what-the-admin-chose"), earlier}})
+
+	// twice: the second answer is a remembered one
+	for range 2 {
+		if !checkCreds(users, "admin", "what-the-admin-chose", runtime) {
+			t.Error("the password the admin set does not work after a restart")
+		}
+		if checkCreds(users, "admin", "the-configured-one", runtime) {
+			t.Error("the configured password works again after a restart")
+		}
+	}
+
+	// another configured password is a changed entry, as it always was
+	changed := testHash(t, "a-new-configured-one")
+	RememberGeneratedEntry(changed, "a-new-configured-one")
+	users = []string{"admin:" + changed}
+	if checkCreds(users, "admin", "what-the-admin-chose", runtime) {
+		t.Error("the stored password outlived a changed admin password")
+	}
+	if !checkCreds(users, "admin", "a-new-configured-one", runtime) {
+		t.Error("the new configured password does not work")
+	}
+
+	// and an entry from the config file is still compared as written
+	written := testHash(t, "the-configured-one")
+	if checkCreds([]string{"admin:" + written}, "admin", "what-the-admin-chose", runtime) {
+		t.Error("a stored password survived an entry that an admin rewrote")
+	}
+}
+
+// unreadablePasswords is a storage that does not answer.
+type unreadablePasswords struct{}
+
+func (unreadablePasswords) UserPassword(string) (string, string, error) {
+	return "", "", errors.New("database unreachable")
+}
+
+// A storage that cannot be read is not a user without a password of their
+// own. Taking it for one let the configured password in again - the one the
+// user replaced - for as long as the failure lasted.
+func TestAnUnreadableStoredPasswordDoesNotBringTheConfiguredOneBack(t *testing.T) {
+	users := []string{"alice:" + testHash(t, testPassword)}
+	runtime := runtimeWith(nil)
+	runtime.UsePasswords(unreadablePasswords{})
+
+	if checkCreds(users, "alice", testPassword, runtime) {
+		t.Error("the configured password signs in while the stored one cannot be read")
+	}
+	if mark := passwordMark(runtime, "alice"); mark != "" {
+		t.Errorf("an unreadable password has the mark %q, want none", mark)
+	}
+
+	// and a sign-in whose second look fails does not stand either
+	runtime = authruntime.NewProviderRuntime(sessions.NewCookieStore([]byte("0123456789abcdef0123456789abcdef")), testSessions())
+	runtime.UsePasswords(unreadablePasswords{})
+	session := sessionFor("alice")
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, postURL, nil)
+	if !passwordChangedSince(recorder, request, runtime, session, "") {
+		t.Error("a sign-in stands although the password could not be read again")
 	}
 }

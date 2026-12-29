@@ -54,6 +54,10 @@ message InfoRes {
   int32 recovery_codes_left = 23;
   // how many passkeys this session's account has registered
   int32 passkeys = 24;
+  // whether an authenticator app is one of its second factors. With a passkey
+  // alone two_factor_enabled is set and this is not: there are no codes and
+  // no recovery codes then, and the app can still be set up.
+  bool authenticator_app_enabled = 30;
   // the longest an API token may live, counted from its creation. Unset: no
   // cap. The UI offers no expiry beyond it.
   google.protobuf.Duration api_token_max_lifetime = 25;

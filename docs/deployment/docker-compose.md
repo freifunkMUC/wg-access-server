@@ -47,6 +47,9 @@ services:
       WG_ADMIN_PASSWORD: "${WG_ADMIN_PASSWORD:?set WG_ADMIN_PASSWORD, the password of the admin account}"
       WG_WIREGUARD_PRIVATE_KEY: "${WG_WIREGUARD_PRIVATE_KEY:?set WG_WIREGUARD_PRIVATE_KEY, e.g. to the output of wg genkey}"
       WG_HTTPS_ENABLED: "false" # Traefik terminates TLS
+      # People only ever reach the web UI over HTTPS, so the browser must
+      # never send the session cookie over plain HTTP.
+      WG_SESSION_COOKIE_SECURE: "true"
       # Believe Traefik's X-Forwarded-For, so that the logs, the audit trail
       # and everybody's own list of sessions name the client rather than
       # Traefik. Use the network Traefik reaches this container on.
@@ -60,6 +63,10 @@ services:
       - "traefik.http.routers.vpn.rule=Host(`vpn.example.com`)"
       - "traefik.http.routers.vpn.entrypoints=websecure"
       - "traefik.http.routers.vpn.tls.certresolver=letsencrypt"
+      # wg-access-server sends HSTS only on its own TLS listener, so here
+      # the proxy has to
+      - "traefik.http.routers.vpn.middlewares=vpn-hsts"
+      - "traefik.http.middlewares.vpn-hsts.headers.stsSeconds=31536000"
       - "traefik.http.services.vpn.loadbalancer.server.port=8000"
 
   traefik:
@@ -94,8 +101,9 @@ see of their own all name one address for everybody - which makes them useless f
 exist to answer. With it, `X-Forwarded-For` is believed, but only on requests that really arrive from
 one of the networks named: a client that can reach the server directly cannot choose the address it
 is logged under. Use the network the proxy speaks to this container on - `docker network inspect`
-prints it - rather than a wider one than needed. The login throttle is keyed by username either way,
-so no header can skip it.
+prints it - rather than a wider one than needed. `X-Real-IP` is read only when the proxy sends no
+`X-Forwarded-For` at all; a proxy has to set at least one of the two itself rather than pass on what
+the client sent. The login throttle counts failures by username either way, so no header can skip it.
 
 ## Behind Traefik, with a self-signed certificate
 
@@ -118,6 +126,9 @@ services:
       WG_ADMIN_PASSWORD: "${WG_ADMIN_PASSWORD:?set WG_ADMIN_PASSWORD, the password of the admin account}"
       WG_WIREGUARD_PRIVATE_KEY: "${WG_WIREGUARD_PRIVATE_KEY:?set WG_WIREGUARD_PRIVATE_KEY, e.g. to the output of wg genkey}"
       WG_HTTPS_ENABLED: "false" # Traefik terminates TLS
+      # People only ever reach the web UI over HTTPS, so the browser must
+      # never send the session cookie over plain HTTP.
+      WG_SESSION_COOKIE_SECURE: "true"
     ports:
       - "51820:51820/udp"
     devices:
@@ -127,6 +138,8 @@ services:
       - "traefik.http.routers.vpn.rule=Host(`vpn.example.com`)"
       - "traefik.http.routers.vpn.entrypoints=websecure"
       - "traefik.http.routers.vpn.tls=true"
+      - "traefik.http.routers.vpn.middlewares=vpn-hsts"
+      - "traefik.http.middlewares.vpn-hsts.headers.stsSeconds=31536000"
       - "traefik.http.services.vpn.loadbalancer.server.port=8000"
 
   traefik:
@@ -182,8 +195,9 @@ wg-access-server strips when it reads the file:
 ```bash
 mkdir -p secrets
 wg genkey > secrets/wg_private_key
-printf '%s' 'example' > secrets/wg_admin_password
+tr -cd '[:alnum:]' < /dev/urandom | head -c 30 > secrets/wg_admin_password
 chmod 600 secrets/*
+echo "The admin password for the web interface: $(cat secrets/wg_admin_password)"
 ```
 
 Then reference them through the `_FILE` variables:

@@ -271,7 +271,7 @@ func (p *Passkeys) FinishLogin(r *http.Request, subject string, answer []byte) e
 func (p *Passkeys) webauthn(r *http.Request) (*webauthn.WebAuthn, error) {
 	id, origin := p.relyingParty(r)
 	if id == "" {
-		return nil, errors.New("passkeys need to know which host this server is: set vpn.externalHost")
+		return nil, errors.New("passkeys need to know which host this server is: set externalHost")
 	}
 
 	auth, err := webauthn.New(&webauthn.Config{
@@ -326,8 +326,15 @@ func (p *Passkeys) takeChallenge(subject string, user *storage.User) (*webauthn.
 		return nil, ErrNoChallenge
 	}
 
-	if err := p.storage.SetWebauthnChallenge(subject, "", nil); err != nil {
+	// Cleared only while it is still the one read above. With several
+	// replicas the lock around this is not shared, and of two answers to
+	// one challenge the database lets a single one through.
+	taken, err := p.storage.TakeWebauthnChallenge(subject, user.WebauthnChallenge)
+	if err != nil {
 		return nil, fmt.Errorf("failed to clear the passkey challenge: %w", err)
+	}
+	if !taken {
+		return nil, ErrNoChallenge
 	}
 
 	return session, nil
@@ -350,10 +357,8 @@ func passkeyName(name string) string {
 	if name == "" {
 		name = "Passkey"
 	}
-	if len(name) > maxPasskeyName {
-		name = name[:maxPasskeyName]
-	}
-	return name
+	// between characters: half of one made the list of passkeys unreadable
+	return storage.CutText(name, maxPasskeyName)
 }
 
 // RelyingPartyFromHost builds the relying party from a configured host, or
@@ -378,7 +383,7 @@ func RelyingPartyFromHost(configured string, httpsOnly bool) func(*http.Request)
 		}
 
 		scheme := "https"
-		if !httpsOnly && r != nil && r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" {
+		if !httpsOnly && r != nil && r.TLS == nil && forwardedProto(r) != "https" {
 			scheme = "http"
 		}
 
@@ -388,17 +393,26 @@ func RelyingPartyFromHost(configured string, httpsOnly bool) func(*http.Request)
 }
 
 // hostWithPort keeps the port the browser used, which the origin needs and
-// the configured host often lacks.
+// the configured host often lacks. Only the port of that same host: a proxy
+// that does not pass the Host header on sends its own name for this server,
+// and the port in it is not one the browser ever saw.
 func hostWithPort(configured string, r *http.Request) string {
 	if _, _, err := net.SplitHostPort(configured); err == nil {
 		return configured
 	}
 	if r != nil {
-		if _, port, err := net.SplitHostPort(r.Host); err == nil && port != "" {
+		if name, port, err := net.SplitHostPort(r.Host); err == nil && port != "" && strings.EqualFold(name, configured) {
 			return net.JoinHostPort(configured, port)
 		}
 	}
 	return configured
+}
+
+// forwardedProto is the scheme the browser used according to the proxies in
+// front: the first entry, as several proxies in a row each add theirs.
+func forwardedProto(r *http.Request) string {
+	first, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	return strings.ToLower(strings.TrimSpace(first))
 }
 
 // passkeyUser is what the WebAuthn library asks about a person.

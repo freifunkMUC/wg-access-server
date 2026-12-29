@@ -86,3 +86,60 @@ func TestResettingASecondFactorEndsTheSessionsAndTokens(t *testing.T) {
 		t.Errorf("the admin has %d sessions, want 1: the reset ended their own", n)
 	}
 }
+
+// Deleting a user forgets their second factor, their passkeys and the
+// password they set, and the configured password signs them in again. An
+// admin's token cannot reset a second factor, so it must not get there by
+// deleting the user either.
+func TestAnAdminsTokenCannotDeleteAUserWithASecondFactor(t *testing.T) {
+	tokenOf := func(t *testing.T, a *account) context.Context {
+		t.Helper()
+		_, token, err := a.tokens.Create(adminIdentity(), "script", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return withRequest(authsession.SetIdentityCtx(context.Background(),
+			&authsession.AuthSession{Identity: adminIdentity(), APIToken: token.ID}))
+	}
+
+	for name, guard := range map[string]func(*testing.T, *account){
+		"a code from an app": func(t *testing.T, a *account) { turnOn(t, a.service, a.signIn(t, "alice")) },
+		"a passkey":          func(t *testing.T, a *account) { registerPasskey(t, a.service, a.signIn(t, "alice")) },
+		"a password of their own": func(t *testing.T, a *account) {
+			if err := a.service.Passwords.Change("alice", configuredPassword, "a-password-of-her-own"); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAccount(t)
+			guard(t, a)
+
+			_, err := a.service.DeleteUser(tokenOf(t, a), connect.NewRequest(&proto.DeleteUserReq{Name: "alice"}))
+			if code := connect.CodeOf(err); err == nil || code != connect.CodePermissionDenied || !strings.Contains(err.Error(), "API token") {
+				t.Fatalf("delete with an admin's token: %v, want it refused for being a token", err)
+			}
+			if guarded, err := a.service.TwoFactor.Guards("alice"); err != nil || !guarded {
+				t.Errorf("an API token took it away: guarded=%v, %v", guarded, err)
+			}
+
+			// the admin in their browser may: it is as much trust as a reset
+			adminSession, err := a.service.Sessions.Create(adminIdentity(), httptest.NewRequest("GET", "http://wg-access-server.test/", nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := withRequest(authsession.SetIdentityCtx(context.Background(),
+				&authsession.AuthSession{ID: adminSession, Identity: adminIdentity()}))
+			if _, err := a.service.DeleteUser(ctx, connect.NewRequest(&proto.DeleteUserReq{Name: "alice"})); err != nil {
+				t.Errorf("delete with the admin's session: %v", err)
+			}
+		})
+	}
+
+	// Somebody with neither - everybody of an identity provider - can still
+	// be deleted by a script.
+	a := newAccount(t)
+	if _, err := a.service.DeleteUser(tokenOf(t, a), connect.NewRequest(&proto.DeleteUserReq{Name: "bob"})); err != nil {
+		t.Errorf("delete of a user without a second factor, with an admin's token: %v", err)
+	}
+}

@@ -39,7 +39,10 @@ func SecurityHeadersMiddleware(imageOrigins ...string) func(http.Handler) http.H
 			header := w.Header()
 			header.Set("X-Content-Type-Options", "nosniff")
 			header.Set("X-Frame-Options", "DENY")
-			header.Set("Referrer-Policy", "no-referrer")
+			// Not no-referrer: with it a browser sends "Origin: null" with
+			// every form, and over plain HTTP the cross-origin check has
+			// nothing else to go by and refused the sign-in.
+			header.Set("Referrer-Policy", "same-origin")
 			header.Set("Content-Security-Policy", policy)
 
 			// Only over TLS: a browser ignores the header on a plain HTTP

@@ -84,6 +84,12 @@ func copyAll(src, dest storage.Storage) error {
 		}
 	}
 	for _, token := range tokens {
+		// a token that an earlier run copied stays as it is, like the users
+		if _, err := dest.GetToken(token.ID); err == nil {
+			continue
+		} else if !errors.Is(err, storage.ErrTokenNotFound) {
+			return fmt.Errorf("failed to look for an api token in the destination storage backend: %w", err)
+		}
 		if err := dest.SaveToken(token); err != nil {
 			return fmt.Errorf("failed to write api token to destination storage backend: %w", err)
 		}
@@ -111,6 +117,11 @@ func copyUsers(src, dest storage.Storage) error {
 		}
 		if err := dest.SetUserTOTP(user.Subject, user.TOTP()); err != nil {
 			return fmt.Errorf("failed to write the second factor of a user to destination storage backend: %w", err)
+		}
+		// Neither does SaveUser write whether an admin revoked somebody's
+		// access, and losing that would let them sign in again.
+		if err := dest.SetUserDisabled(user.Subject, user.Disabled); err != nil {
+			return fmt.Errorf("failed to write whether a user is disabled to destination storage backend: %w", err)
 		}
 
 		owned, err := src.ListPasskeys(user.Subject)

@@ -65,6 +65,10 @@ type PasskeyStorage interface {
 	// SetWebauthnChallenge keeps what a registration or a sign-in needs
 	// between its two halves. An empty value clears it.
 	SetWebauthnChallenge(subject string, data string, until *time.Time) error
+	// TakeWebauthnChallenge clears the challenge and says whether it did:
+	// only while it is still the one the caller read. One statement, so that
+	// an answer sent twice at once - to one replica or to two - counts once.
+	TakeWebauthnChallenge(subject string, data string) (bool, error)
 }
 
 func (s *InMemoryStorage) AddPasskey(passkey *Passkey) error {
@@ -153,6 +157,20 @@ func (s *InMemoryStorage) SetWebauthnChallenge(subject string, data string, unti
 	return nil
 }
 
+func (s *InMemoryStorage) TakeWebauthnChallenge(subject string, data string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[subject]
+	if !ok || data == "" || user.WebauthnChallenge != data {
+		return false, nil
+	}
+	changed := *user
+	changed.WebauthnChallenge = ""
+	changed.WebauthnChallengeUntil = nil
+	s.users[subject] = &changed
+	return true, nil
+}
+
 func (s *SQLStorage) AddPasskey(passkey *Passkey) error {
 	// Do nothing on a conflict and look at what was written: an insert that
 	// changed no row means the credential id is taken. Checking first and
@@ -176,7 +194,7 @@ func (s *SQLStorage) UpdatePasskey(passkey *Passkey) error {
 	if q.Error != nil {
 		return fmt.Errorf("failed to write the passkey: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Passkey{}, "id = ? AND owner = ?", passkey.ID, passkey.Owner) == 0 {
 		return ErrPasskeyNotFound
 	}
 	return nil
@@ -191,7 +209,7 @@ func (s *SQLStorage) RenamePasskey(owner string, id string, name string) error {
 	if q.Error != nil {
 		return fmt.Errorf("failed to rename the passkey: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Passkey{}, "id = ? AND owner = ?", id, owner) == 0 {
 		return ErrPasskeyNotFound
 	}
 	return nil
@@ -235,10 +253,23 @@ func (s *SQLStorage) SetWebauthnChallenge(subject string, data string, until *ti
 	if q.Error != nil {
 		return fmt.Errorf("failed to write the webauthn challenge: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &User{}, "subject = ?", subject) == 0 {
 		return fmt.Errorf("user '%s' does not exist", subject)
 	}
 	return nil
+}
+
+func (s *SQLStorage) TakeWebauthnChallenge(subject string, data string) (bool, error) {
+	if data == "" {
+		return false, nil
+	}
+	q := s.db.Model(&User{}).
+		Where("subject = ? AND webauthn_challenge = ?", subject, data).
+		UpdateColumns(map[string]interface{}{"webauthn_challenge": "", "webauthn_challenge_until": nil})
+	if q.Error != nil {
+		return false, fmt.Errorf("failed to clear the webauthn challenge: %w", q.Error)
+	}
+	return q.RowsAffected == 1, nil
 }
 
 // sortPasskeys puts the newest first, as the UI lists them.

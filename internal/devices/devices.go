@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -42,6 +43,9 @@ type DeviceManager struct {
 	// resync asks for everything to be brought in line with storage. It has
 	// one slot: one runs at a time and one more is remembered.
 	resync chan struct{}
+
+	// retry is what failed syncs wait for, see retryLater.
+	retry retryState
 }
 
 // Option configures a DeviceManager.
@@ -127,7 +131,7 @@ func validateDeviceName(name string) error {
 }
 
 func New(wg wgembed.WireGuardInterface, s storage.Storage, cidr, cidrv6 string, opts ...Option) *DeviceManager {
-	d := &DeviceManager{wg: wg, storage: s, cidr: cidr, cidrv6: cidrv6, resync: make(chan struct{}, 1)}
+	d := &DeviceManager{wg: wg, storage: s, cidr: cidr, cidrv6: cidrv6, resync: make(chan struct{}, 1), retry: retryState{delay: resyncRetryDelay}}
 	for _, opt := range opts {
 		opt(d)
 	}
@@ -141,19 +145,18 @@ func (d *DeviceManager) StartSync(ctx context.Context, enableMetadataCollection,
 	// Start listening to the device add/remove events
 	d.storage.OnAdd(func(device *storage.Device) {
 		logrus.Infof("Storage event: add device '%s' (public key: '%s') for user: %s %s", device.Name, device.PublicKey, device.OwnerName, device.Owner)
-		if err := d.applyPeer(device); err != nil {
-			logrus.Error(fmt.Errorf("failed to add WireGuard peer: %w", err))
-		}
+		// the sync adds the peer, once the firewall rules know the device
 		d.Resync()
 	})
 
 	// An update is a rename or a change of the device's access. The first
 	// leaves the peer alone, the second is the whole point: a device that was
-	// blocked loses its peer, one that was allowed again gets it back. Every
-	// replica sees the event, so a change reaches all of them.
+	// blocked loses its peer at once, one that was allowed again gets it back
+	// with the sync, after its rules. Every replica sees the event, so a
+	// change reaches all of them.
 	d.storage.OnUpdate(func(device *storage.Device) {
 		logrus.Infof("Storage event: update device '%s' (public key: '%s') for user: %s %s", device.Name, device.PublicKey, device.OwnerName, device.Owner)
-		if err := d.applyPeer(device); err != nil {
+		if err := d.dropBlockedPeer(device); err != nil {
 			logrus.Error(fmt.Errorf("failed to update WireGuard peer: %w", err))
 		}
 		d.Resync()
@@ -236,6 +239,15 @@ func (d *DeviceManager) usedAddresses() (map[netip.Addr]bool, map[netip.Addr]boo
 }
 
 func (d *DeviceManager) AddDevice(identity *authsession.Identity, name string, publicKey string, presharedKey string, manualIPAssignment bool, manualIPv4Address string, manualIPv6Address string) (*storage.Device, error) {
+	return d.AddDeviceChecked(nil, identity, name, publicKey, presharedKey, manualIPAssignment, manualIPv4Address, manualIPv6Address)
+}
+
+// AddDeviceChecked is AddDevice for a caller whose right to add a device can
+// end while the request waits: stillAllowed is asked under the allocation
+// lock, before anything is saved. Taking somebody's devices away waits for the
+// same lock, so a device is either refused here or seen there - a request that
+// was let in before a revocation cannot add one after it.
+func (d *DeviceManager) AddDeviceChecked(stillAllowed func() error, identity *authsession.Identity, name string, publicKey string, presharedKey string, manualIPAssignment bool, manualIPv4Address string, manualIPv6Address string) (*storage.Device, error) {
 	if err := validateDeviceName(name); err != nil {
 		return nil, err
 	}
@@ -256,6 +268,11 @@ func (d *DeviceManager) AddDevice(identity *authsession.Identity, name string, p
 	// hold across every server replica sharing the database, not just this process.
 	var device *storage.Device
 	err := d.storage.WithAllocationLock(func() error {
+		if stillAllowed != nil {
+			if err := stillAllowed(); err != nil {
+				return err
+			}
+		}
 		var err error
 		device, err = d.addDeviceLocked(identity, name, publicKey, presharedKey, manualIPAssignment, manualIPv4Address, manualIPv6Address)
 		return err
@@ -283,6 +300,17 @@ func (d *DeviceManager) addDeviceLocked(identity *authsession.Identity, name str
 	}
 
 	if nameTaken {
+		return nil, invalid("Device name already taken.")
+	}
+
+	// The storage is asked as well. MySQL and MariaDB compare names without
+	// case, some of them without trailing spaces: "NAS" is "nas" to them. The
+	// comparison above lets such a name through, and saving it would then
+	// replace the device that has it - with its block, its expiry and its
+	// routes.
+	if taken, err := d.nameTakenInStorage(identity.Subject, name, nil); err != nil {
+		return nil, err
+	} else if taken {
 		return nil, invalid("Device name already taken.")
 	}
 
@@ -401,6 +429,23 @@ func (d *DeviceManager) addDeviceLocked(identity *authsession.Identity, name str
 	return device, nil
 }
 
+// nameTakenInStorage reports whether the storage finds a device of owner under
+// name, other than except. It is how a name is caught that the storage takes
+// for one that exists although it is spelled differently.
+func (d *DeviceManager) nameTakenInStorage(owner string, name string, except *storage.Device) (bool, error) {
+	found, err := d.storage.Get(owner, name)
+	if errors.Is(err, storage.ErrDeviceNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to look for a device of that name: %w", err)
+	}
+	if except != nil && found.PublicKey == except.PublicKey {
+		return false, nil
+	}
+	return true, nil
+}
+
 func (d *DeviceManager) SaveDevice(device *storage.Device) error {
 	return d.storage.Save(device)
 }
@@ -410,6 +455,10 @@ func (d *DeviceManager) SaveDevice(device *storage.Device) error {
 func (d *DeviceManager) RecordMetadata(updates []storage.MetadataUpdate) error {
 	return d.storage.RecordMetadata(updates)
 }
+
+// routeSyncer is what the interfaces of wg-embed offer on top of
+// WireGuardInterface: it adds the routes again that the kernel dropped.
+type routeSyncer interface{ SyncRoutes() error }
 
 func (d *DeviceManager) sync() error {
 	devices, err := d.ListAllDevices()
@@ -442,6 +491,21 @@ func (d *DeviceManager) sync() error {
 		}
 	}
 
+	// The rules before the peers: a peer the rules do not know yet would be
+	// treated as a client outside every policy, and what is routed through
+	// it as no client at all. Without the rules no peer is added or changed
+	// - the ones in place keep the rules they had - until a later sync.
+	if err := d.syncFirewallState(devices); err != nil {
+		missing := len(allowed)
+		for _, peer := range peers {
+			if allowed[peer.PublicKey.String()] {
+				missing--
+			}
+		}
+		d.retryLater(fmt.Errorf("%d devices cannot connect until the firewall rules can be updated: %w", missing, err))
+		return nil
+	}
+
 	// Add peers for the devices the interface does not already carry as they
 	// are stored. Configuring one is a round trip to the kernel, and a sync
 	// after a storage reconnect finds almost everything in place already.
@@ -453,31 +517,66 @@ func (d *DeviceManager) sync() error {
 		if !allowed[device.PublicKey] {
 			continue
 		}
-		if peer, ok := configured[device.PublicKey]; ok && peerMatches(peer, device) {
+		if peer, ok := configured[device.PublicKey]; ok && peerMatches(peer, device, d.allowedIPs(device)) {
 			continue
 		}
-		if err := d.wg.AddPeer(device.PublicKey, device.PresharedKey, device.AllowedIPs()); err != nil {
+		if err := d.wg.AddPeer(device.PublicKey, device.PresharedKey, d.allowedIPs(device)); err != nil {
 			logrus.Warn(fmt.Errorf("failed to add device during sync: %s: %w", device.Name, err))
 		}
 	}
 
-	d.syncFirewallState(devices)
+	// The kernel drops the routes of an interface that goes down, and with
+	// every peer in place nothing above would put them back.
+	if routes, ok := d.wg.(routeSyncer); ok {
+		if err := routes.SyncRoutes(); err != nil {
+			logrus.Warn(fmt.Errorf("failed to bring the routes up to date during sync: %w", err))
+		}
+	}
 
+	d.syncSucceeded()
 	return nil
 }
 
-// applyPeer brings the WireGuard peer of one device in line with what is
-// stored: a device that may connect has a peer, a blocked or expired one has
-// none. Removing a peer that is not there is not an error, so this can run for
-// any device without looking first.
-func (d *DeviceManager) applyPeer(device *storage.Device) error {
-	if !device.AccessAllowed(time.Now()) {
-		if err := d.wg.RemovePeer(device.PublicKey); err != nil {
-			return fmt.Errorf("failed to remove the peer of a device that may not connect: %w", err)
-		}
+// dropBlockedPeer removes the WireGuard peer of a device that may not connect.
+// Removing a peer that is not there is not an error, so this can run for any
+// device without looking first. A device that may connect is left to the sync:
+// its peer must not be there before the firewall rules know it.
+func (d *DeviceManager) dropBlockedPeer(device *storage.Device) error {
+	if device.AccessAllowed(time.Now()) {
 		return nil
 	}
-	return d.wg.AddPeer(device.PublicKey, device.PresharedKey, device.AllowedIPs())
+	if err := d.wg.RemovePeer(device.PublicKey); err != nil {
+		return fmt.Errorf("failed to remove the peer of a device that may not connect: %w", err)
+	}
+	return nil
+}
+
+// allowedIPs are the networks the peer of a device gets: what is stored for
+// it, without the address family this server has no VPN network in. A family
+// that was turned off has no firewall rules, so an address or route kept
+// from before must not be let in through the tunnel.
+func (d *DeviceManager) allowedIPs(device *storage.Device) []string {
+	stored := device.AllowedIPs()
+	if (d.cidr == "") == (d.cidrv6 == "") {
+		return stored
+	}
+	allowed := make([]string, 0, len(stored))
+	for _, network := range stored {
+		if prefix, err := netip.ParsePrefix(network); err == nil && !d.familyEnabled(prefix) {
+			continue
+		}
+		allowed = append(allowed, network)
+	}
+	return allowed
+}
+
+// familyEnabled reports whether the server has a VPN network in the address
+// family of prefix.
+func (d *DeviceManager) familyEnabled(prefix netip.Prefix) bool {
+	if prefix.Addr().Is4() {
+		return d.cidr != ""
+	}
+	return d.cidrv6 != ""
 }
 
 // peerMatches reports whether the interface carries the device as it is
@@ -485,12 +584,11 @@ func (d *DeviceManager) applyPeer(device *storage.Device) error {
 // and the same pre-shared key. Anything else - a renamed key, an address that
 // moved, a route that was added, a device that is not there at all - means the
 // peer has to be configured again.
-func peerMatches(peer wgtypes.Peer, device *storage.Device) bool {
+func peerMatches(peer wgtypes.Peer, device *storage.Device, stored []string) bool {
 	if peer.PresharedKey.String() != presharedKeyOf(device) {
 		return false
 	}
 
-	stored := device.AllowedIPs()
 	if len(peer.AllowedIPs) != len(stored) {
 		return false
 	}
@@ -616,6 +714,13 @@ func (d *DeviceManager) RenameDevice(user string, name string, newName string) (
 				return invalid("Device name already taken.")
 			}
 		}
+		// as in addDeviceLocked; a device may take another spelling of its
+		// own name
+		if taken, err := d.nameTakenInStorage(user, newName, device); err != nil {
+			return err
+		} else if taken {
+			return invalid("Device name already taken.")
+		}
 
 		renamed, err = d.storage.Rename(device, newName)
 		return err
@@ -673,9 +778,9 @@ func (d *DeviceManager) RotateDeviceKey(user string, name string, publicKey stri
 	if err := d.wg.RemovePeer(previous); err != nil {
 		logrus.Warn(fmt.Errorf("failed to remove the peer of the replaced key: %w", err))
 	}
-	if err := d.applyPeer(changed); err != nil {
-		logrus.Warn(fmt.Errorf("failed to add the peer of the new key: %w", err))
-	}
+	// The sync adds the peer of the new key, unless the device was deleted or
+	// blocked since.
+	d.Resync()
 
 	return changed, nil
 }
@@ -693,6 +798,10 @@ type AccessChange struct {
 	// ClearExpiresAt removes the expiry, so the device's access no longer
 	// ends. It takes precedence over ExpiresAt.
 	ClearExpiresAt bool
+	// StillAllowed, if set, is asked under the allocation lock before the
+	// change is written, as AddDeviceChecked asks: lifting a block gives
+	// access back, and whoever does it may have lost the right to meanwhile.
+	StillAllowed func() error
 }
 
 // SetDeviceAccess blocks a device from connecting or gives it an expiry date,
@@ -703,6 +812,30 @@ type AccessChange struct {
 // Whether the caller may change this is decided by the API - a user must not
 // be able to lift a block or extend an expiry an admin set on their device.
 func (d *DeviceManager) SetDeviceAccess(user string, name string, change AccessChange) (*storage.Device, error) {
+	// The same lock as blocking every device of a user: read, decide and
+	// write as one step, so that a change of the expiry cannot write back
+	// "not blocked" over a block that came in between, and a rename cannot
+	// move the device away under the write.
+	var changed *storage.Device
+	err := d.storage.WithAllocationLock(func() error {
+		if change.StillAllowed != nil {
+			if err := change.StillAllowed(); err != nil {
+				return err
+			}
+		}
+		var err error
+		changed, err = d.setDeviceAccessLocked(user, name, change)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return changed, nil
+}
+
+// setDeviceAccessLocked does the part of SetDeviceAccess that must not overlap
+// with another change of the device. Callers must hold the allocation lock.
+func (d *DeviceManager) setDeviceAccessLocked(user string, name string, change AccessChange) (*storage.Device, error) {
 	device, err := d.storage.Get(user, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve device: %w", err)
@@ -855,6 +988,14 @@ func (d *DeviceManager) nextClientAddressLocked() (string, error) {
 	}
 }
 
+// hasPasskey says whether somebody registered a passkey, which is a second
+// factor as much as an authenticator app is. Not knowing counts as none here:
+// this only decides what the list of users shows.
+func (d *DeviceManager) hasPasskey(subject string) bool {
+	passkeys, err := d.storage.ListPasskeys(subject)
+	return err == nil && len(passkeys) > 0
+}
+
 // ListUsers returns everybody this server knows: whoever signed in since it
 // started remembering that, and whoever owns a device. The two overlap almost
 // always - the exceptions are somebody who signed in and has not added a
@@ -872,7 +1013,7 @@ func (d *DeviceManager) ListUsers() ([]*User, error) {
 		listed := &User{
 			Name: user.Subject, DisplayName: user.Name,
 			Policies:      user.PolicyList(),
-			TwoFactor:     user.TwoFactorEnabled(),
+			TwoFactor:     user.TwoFactorEnabled() || d.hasPasskey(user.Subject),
 			AccessRevoked: user.Disabled,
 		}
 		// a user an admin disabled before they ever signed in has no login
@@ -921,10 +1062,21 @@ func (d *DeviceManager) ForgetUser(subject string) error {
 // outcome, so the storage does this in one transaction and reports the
 // removed devices once it has committed.
 func (d *DeviceManager) DeleteDevicesForUser(user string) error {
-	deleted, err := d.storage.DeleteForOwner(user)
+	// Under the allocation lock, which adding and renaming a device hold: a
+	// rename cannot move a device out from under the delete, and a request
+	// to add one that is still waiting runs after this and is refused.
+	var deleted []*storage.Device
+	err := d.storage.WithAllocationLock(func() error {
+		var err error
+		deleted, err = d.storage.DeleteForOwner(user)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to delete the devices of user '%s': %w", user, err)
 	}
+	// No event says so when there was nothing to delete, and a peer that
+	// lost its device some other way must not outlive this.
+	d.Resync()
 
 	logrus.Infof("Deleted %d devices of user '%s'", len(deleted), user)
 	return nil
@@ -946,10 +1098,17 @@ func (d *DeviceManager) DisableUser(subject string) error {
 // somebody who may get it back, and their client configurations keep working
 // the moment the block is lifted.
 func (d *DeviceManager) BlockDevicesForUser(user string) (int, error) {
-	blocked, err := d.storage.BlockForOwner(user)
+	// Under the allocation lock, for the reasons DeleteDevicesForUser gives.
+	var blocked []*storage.Device
+	err := d.storage.WithAllocationLock(func() error {
+		var err error
+		blocked, err = d.storage.BlockForOwner(user)
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("failed to block the devices of user '%s': %w", user, err)
 	}
+	d.Resync()
 
 	logrus.Infof("Blocked %d devices of user '%s'", len(blocked), user)
 	return len(blocked), nil

@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -66,5 +67,56 @@ func TestBasicAuthTakesAsLongForAWrongUsername(t *testing.T) {
 	// far from both, whatever else the machine is doing.
 	if wrongUser < wrongPassword/3 {
 		t.Errorf("a wrong username is answered in %s, a wrong password in %s", wrongUser, wrongPassword)
+	}
+}
+
+// occupyPasswordChecks takes every slot for computing a hash until the end of
+// the test, as requests being checked would.
+func occupyPasswordChecks(t *testing.T) {
+	t.Helper()
+	for range cap(passwordChecks) {
+		passwordChecks <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for range cap(passwordChecks) {
+			<-passwordChecks
+		}
+	})
+}
+
+// Every request used to cost a hash, with or without credentials and however
+// many came at once.
+func TestBasicAuthBoundsItsPasswordChecks(t *testing.T) {
+	previous := maxCheckWait
+	maxCheckWait = 20 * time.Millisecond
+	t.Cleanup(func() { maxCheckWait = previous })
+	handler, _ := basicAuthServer(t)
+	occupyPasswordChecks(t)
+
+	// a request without credentials gets the challenge without waiting
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if recorder.Code != http.StatusUnauthorized || recorder.Header().Get("WWW-Authenticate") == "" {
+		t.Errorf("no credentials: status %d, challenge %q", recorder.Code, recorder.Header().Get("WWW-Authenticate"))
+	}
+
+	// one with credentials waits its turn, and is not let in unchecked
+	request := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	request.SetBasicAuth("prometheus", "anything")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Errorf("all checks busy: status %d, want %d", recorder.Code, http.StatusServiceUnavailable)
+	}
+
+	// and one whose client went away is not checked at all
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	request = httptest.NewRequest(http.MethodGet, "/metrics", nil).WithContext(ctx)
+	request.SetBasicAuth("prometheus", "anything")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Body.Len() != 0 {
+		t.Errorf("an abandoned request was answered: %q", recorder.Body.String())
 	}
 }

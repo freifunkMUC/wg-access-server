@@ -44,6 +44,10 @@ type PendingLogin struct {
 	Subject  string
 	Provider string
 	Until    time.Time
+	// PasswordMark tells whether the password that was right still is the
+	// account's when the second step is done. It is derived from the stored
+	// hash and says nothing about the password.
+	PasswordMark string `json:",omitempty"`
 }
 
 // Valid says whether this pending login is still one.

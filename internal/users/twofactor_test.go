@@ -73,8 +73,16 @@ func TestEnrollingAndSigningInWithACode(t *testing.T) {
 		t.Fatal("the second factor is not on after confirming it")
 	}
 
-	// the code from the app signs in
-	if !tf.Check("alice", code) {
+	// the next code from the app signs in; the one that turned it on was
+	// typed into a page and is used up
+	if tf.Check("alice", code) {
+		t.Error("the code that turned the second factor on signed in afterwards")
+	}
+	next, err := TOTPCode(secret, time.Now().Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tf.Check("alice", next) {
 		t.Error("the code from the app was refused")
 	}
 	if tf.Check("alice", "000000") {
@@ -105,14 +113,25 @@ func TestACodeSignsInOnlyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := TOTPCode(secret, time.Now())
+	// enrolled a minute ago, with the code of that moment
+	now := time.Now()
+	tf.now = func() time.Time { return now.Add(-time.Minute) }
+	enrolled, err := TOTPCode(secret, now.Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tf.Confirm("alice", code); err != nil {
+	if _, err := tf.Confirm("alice", enrolled); err != nil {
 		t.Fatal(err)
 	}
+	if tf.Check("alice", enrolled) {
+		t.Error("the code that turned the second factor on signed in afterwards")
+	}
+	tf.now = func() time.Time { return now }
 
+	code, err := TOTPCode(secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !tf.Check("alice", code) {
 		t.Fatal("the code from the app was refused")
 	}
@@ -122,7 +141,7 @@ func TestACodeSignsInOnlyOnce(t *testing.T) {
 
 	// ... and the step before it, which the clock skew window would
 	// otherwise still take
-	earlier, err := TOTPCode(secret, time.Now().Add(-30*time.Second))
+	earlier, err := TOTPCode(secret, now.Add(-30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +150,7 @@ func TestACodeSignsInOnlyOnce(t *testing.T) {
 	}
 
 	// the next one works, or nobody could ever sign in again
-	next, err := TOTPCode(secret, time.Now().Add(30*time.Second))
+	next, err := TOTPCode(secret, now.Add(30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,8 +294,9 @@ func TestReplacingTheCodesLeavesTheAppAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// sign in with a code from the app first, so there is a last step to keep
-	code, err := TOTPCode(before.TotpSecret, time.Now())
+	// sign in with a code from the app first, so there is a last step to
+	// keep - the next one, the current one turned the second factor on
+	code, err := TOTPCode(before.TotpSecret, time.Now().Add(30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,5 +495,66 @@ func TestRecoveryCodesAreHashedNotEncrypted(t *testing.T) {
 func TestTheDifferenceBetweenPasswordsAndRecoveryCodes(t *testing.T) {
 	if _, err := bcrypt.Cost([]byte(hashRecoveryCode("ABCD-EFGH"))); err == nil {
 		t.Error("recovery codes are bcrypt hashed, which makes checking them slow")
+	}
+}
+
+func addPasskey(t *testing.T, s storage.Storage, owner string, id string) {
+	t.Helper()
+	if err := s.AddPasskey(&storage.Passkey{ID: id, Owner: owner, Name: id, Data: []byte("{}"), CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An admin resets the second factor of somebody whose phone is gone. The
+// passkey on that phone stayed, was still asked for at the next sign-in, and
+// still worked for whoever holds the phone.
+func TestResetRemovesThePasskeysAsWell(t *testing.T) {
+	tf, s := twoFactor(t)
+	tf.UsePasskeys(NewPasskeys(s, RelyingPartyFromHost("vpn.example.com", true)))
+
+	enrol(t, tf, "alice")
+	addPasskey(t, s, "alice", "lost-phone")
+	addPasskey(t, s, "alice", "drawer-key")
+	if err := tf.Reset("alice"); err != nil {
+		t.Fatal(err)
+	}
+	if tf.Enabled("alice") {
+		t.Error("alice is still asked for a second factor after the reset")
+	}
+	if left, _ := s.ListPasskeys("alice"); len(left) != 0 {
+		t.Errorf("%d passkeys left after the reset", len(left))
+	}
+
+	// somebody with a passkey and no authenticator app could not be helped at all
+	addPasskey(t, s, "alice", "only-a-passkey")
+	if err := tf.Reset("alice"); err != nil {
+		t.Errorf("reset of an account with only a passkey: %v", err)
+	}
+	if tf.Enabled("alice") {
+		t.Error("the passkey survived the reset")
+	}
+
+	if err := tf.Reset("alice"); !errors.Is(err, ErrNoTwoFactor) {
+		t.Errorf("reset with nothing left: %v, want %v", err, ErrNoTwoFactor)
+	}
+}
+
+// Turning the second factor off is about the authenticator app. For somebody
+// with a passkey and no app it reported success and changed nothing: the
+// passkey was asked for as before.
+func TestDisableWithoutAnAuthenticatorAppSaysSo(t *testing.T) {
+	tf, s := twoFactor(t)
+	tf.UsePasskeys(NewPasskeys(s, RelyingPartyFromHost("vpn.example.com", true)))
+	addPasskey(t, s, "alice", "a-key")
+
+	if err := tf.Disable("alice", "the-configured-one"); !errors.Is(err, ErrNoTwoFactor) {
+		t.Errorf("turning off without an authenticator app: %v, want %v", err, ErrNoTwoFactor)
+	}
+	if !tf.Enabled("alice") {
+		t.Error("the passkey no longer counts")
+	}
+	// the password is still asked first
+	if err := tf.Disable("alice", "not-the-password"); !errors.Is(err, ErrWrongPassword) {
+		t.Errorf("with a wrong password: %v, want %v", err, ErrWrongPassword)
 	}
 }

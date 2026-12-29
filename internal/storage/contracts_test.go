@@ -227,7 +227,7 @@ func TestUnknownStorage(t *testing.T) {
 	s, err := NewStorage("foo://")
 	require.Nil(s)
 	require.Error(err)
-	require.Equal(err.Error(), "unknown storage backend foo:")
+	require.Equal(err.Error(), `unknown storage backend "foo"`)
 }
 
 // Columns added to an existing table by AutoMigrate hold NULL for old rows,

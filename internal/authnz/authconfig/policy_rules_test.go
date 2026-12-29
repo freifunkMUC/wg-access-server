@@ -76,13 +76,54 @@ func TestPolicyMappingReportsABrokenRule(t *testing.T) {
 	got := &authsession.Claims{}
 	err := evaluatePolicyMapping(got, policyRules(t, map[string]string{
 		"contractors": "'Contractors' in group_membership",
-	}), map[string]interface{}{})
+	}), map[string]interface{}{"group_membership": 7.0})
 
 	if err == nil {
-		t.Fatal("a rule over a claim that is not there was accepted")
+		t.Fatal("a rule over a claim it cannot be worked out with was accepted")
 	}
 	if !strings.Contains(err.Error(), "contractors") {
 		t.Errorf("the error does not name the policy: %v", err)
+	}
+}
+
+// Identity providers leave out what is empty: somebody who is in no group has
+// no 'groups' claim at all. That is no reason to refuse their sign-in, and it
+// must not leave them in the policies of their last one: the rule does not
+// apply, and the others are still worked out.
+func TestARuleOverAClaimThatWasNotSentDoesNotApply(t *testing.T) {
+	sent := map[string]interface{}{"email": "someone@example.com"}
+
+	policies := &authsession.Claims{}
+	if err := evaluatePolicyMapping(policies, policyRules(t, map[string]string{
+		"contractors": "'Contractors' in groups",
+		"everybody":   "email =~ '@example\\.com$'",
+		// A negated rule must not become a yes because the claim is not
+		// there: it would hand out what it guards.
+		"not_blocked": "!('Blocked' in groups)",
+	}), sent); err != nil {
+		t.Fatalf("the sign-in was refused: %v", err)
+	}
+	if got := policies.Values(authsession.PolicyClaim); len(got) != 1 || got[0] != "everybody" {
+		t.Errorf("policies = %v, want only the one whose claim was sent", got)
+	}
+
+	claims, err := evaluateClaimMapping(policyRules(t, map[string]string{
+		"admin":   "!('Guests' in groups)",
+		"access":  "'WireguardAccess' in groups",
+		"example": "email =~ '@example\\.com$'",
+	}), sent)
+	if err != nil {
+		t.Fatalf("the sign-in was refused: %v", err)
+	}
+	if claims.IsAdmin() {
+		t.Error("a negated rule over a claim that was not sent made an admin")
+	}
+	// what accessClaim asks for is not there, so access stays refused
+	if claims.Contains("access") {
+		t.Error("a rule over a claim that was not sent gave the access claim")
+	}
+	if !claims.Has("example", "true") {
+		t.Errorf("the rule whose claim was sent did not apply: %v", *claims)
 	}
 }
 

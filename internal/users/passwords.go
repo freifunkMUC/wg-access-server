@@ -46,6 +46,10 @@ type Configured func(subject string) (entry string, listed bool)
 // the htpasswd formats it is written.
 type Matches func(entry string, password string) bool
 
+// Same says whether the entry a password was set against still is the
+// configured one. Nil compares the two strings.
+type Same func(from string, entry string) bool
+
 // Passwords changes the password somebody set for themselves. The
 // configuration stays the list of who may sign in: a password is only ever
 // stored for a user it lists, and it is stored together with the entry that
@@ -54,6 +58,7 @@ type Passwords struct {
 	storage    storage.UserStorage
 	configured Configured
 	matches    Matches
+	same       Same
 
 	// wrong counts the wrong passwords per account. Without a limit, somebody
 	// holding a stolen session or API token could guess the password through
@@ -70,6 +75,19 @@ type wrongPasswords struct {
 
 func NewPasswords(s storage.UserStorage, configured Configured, matches Matches) *Passwords {
 	return &Passwords{storage: s, configured: configured, matches: matches, wrong: map[string]*wrongPasswords{}, now: time.Now}
+}
+
+// UseSameEntry replaces how a stored password's entry is compared with the
+// configured one, for entries that are not the same string at every start.
+func (p *Passwords) UseSameEntry(same Same) {
+	p.same = same
+}
+
+func (p *Passwords) sameEntry(from string, entry string) bool {
+	if p.same != nil {
+		return p.same(from, entry)
+	}
+	return from == entry
 }
 
 // attempt reserves a password check for subject, or says there are none left.
@@ -113,13 +131,19 @@ func (p *Passwords) Verify(subject string, password string) error {
 	if !listed {
 		return ErrNoPasswordHere
 	}
+	// First, and an error of its own: a storage that cannot be read must
+	// neither use up an attempt nor let the configured entry decide, which
+	// may be the password this user replaced.
+	stored, from, err := p.stored(subject)
+	if err != nil {
+		return fmt.Errorf("failed to read the stored password: %w", err)
+	}
 	if !p.attempt(subject) {
 		return ErrTooManyAttempts
 	}
 
-	stored, from := p.stored(subject)
 	ok := false
-	if stored != "" && from == entry {
+	if stored != "" && p.sameEntry(from, entry) {
 		ok = bcrypt.CompareHashAndPassword([]byte(stored), []byte(password)) == nil
 	} else {
 		ok = p.matches(entry, password)
@@ -155,13 +179,15 @@ func (p *Passwords) Change(subject string, current string, next string) error {
 	return nil
 }
 
-func (p *Passwords) stored(subject string) (string, string) {
+func (p *Passwords) stored(subject string) (string, string, error) {
 	user, err := p.storage.GetUser(subject)
-	if err != nil || user == nil {
-		// Nobody has signed in as them, or the storage cannot say. Either way
-		// the configured entry is what counts, which is what a user without a
-		// password of their own has.
-		return "", ""
+	if errors.Is(err, storage.ErrUserNotFound) || (err == nil && user == nil) {
+		// Nobody has signed in as them: the configured entry is what counts,
+		// which is what a user without a password of their own has.
+		return "", "", nil
 	}
-	return user.PasswordHash, user.PasswordFrom
+	if err != nil {
+		return "", "", err
+	}
+	return user.PasswordHash, user.PasswordFrom, nil
 }

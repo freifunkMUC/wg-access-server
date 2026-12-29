@@ -120,7 +120,7 @@ func (s *InMemoryStorage) Get(owner string, name string) (*Device, error) {
 	defer s.mu.RUnlock()
 	device, ok := s.db[keyStr(owner, name)]
 	if !ok {
-		return nil, errors.New("device doesn't exist")
+		return nil, ErrDeviceNotFound
 	}
 	return device, nil
 }
@@ -332,10 +332,43 @@ func (s *InMemoryStorage) SaveUser(user *User) error {
 			stored.TotpSecret = previous.TotpSecret
 			stored.TotpEnabledAt = previous.TotpEnabledAt
 			stored.TotpRecovery = previous.TotpRecovery
+			// with the step a code was last accepted at, or the code
+			// that just signed somebody in would do so again
+			stored.TotpLastStep = previous.TotpLastStep
+		}
+		if stored.WebauthnChallenge == "" {
+			stored.WebauthnChallenge = previous.WebauthnChallenge
+			stored.WebauthnChallengeUntil = previous.WebauthnChallengeUntil
 		}
 	}
 	s.users[user.Subject] = &stored
 	return nil
+}
+
+func (s *InMemoryStorage) UseTOTPStep(subject string, step int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[subject]
+	if !ok || user.TotpEnabledAt == nil || step <= user.TotpLastStep {
+		return false, nil
+	}
+	changed := *user
+	changed.TotpLastStep = step
+	s.users[subject] = &changed
+	return true, nil
+}
+
+func (s *InMemoryStorage) UseRecoveryCode(subject string, before string, after string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[subject]
+	if !ok || user.TotpEnabledAt == nil || user.TotpRecovery != before {
+		return false, nil
+	}
+	changed := *user
+	changed.TotpRecovery = after
+	s.users[subject] = &changed
+	return true, nil
 }
 
 func (s *InMemoryStorage) SetUserTOTP(subject string, state TOTPState) error {

@@ -2,6 +2,8 @@ package serve
 
 import (
 	"errors"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,5 +160,113 @@ func TestUserDisabled(t *testing.T) {
 	}
 	if _, err := userDisabled(unreadableUsers{s})("alice"); err == nil {
 		t.Error("a database that cannot be read answered, want an error so the request is refused")
+	}
+}
+
+// foldingStorage finds users and devices the way MySQL and MariaDB do with
+// their default collation: without regard to case.
+type foldingStorage struct {
+	storage.Storage
+}
+
+func (f foldingStorage) GetUser(subject string) (*storage.User, error) {
+	users, err := f.Users()
+	if err != nil {
+		return nil, err
+	}
+	for _, user := range users {
+		if strings.EqualFold(user.Subject, subject) {
+			return user, nil
+		}
+	}
+	return nil, storage.ErrUserNotFound
+}
+
+func (f foldingStorage) List(owner string) ([]*storage.Device, error) {
+	devices, err := f.Storage.List("")
+	if err != nil {
+		return nil, err
+	}
+	var found []*storage.Device
+	for _, device := range devices {
+		if strings.EqualFold(device.Owner, owner) {
+			found = append(found, device)
+		}
+	}
+	return found, nil
+}
+
+// An identity provider tells "alice" from "Alice"; a database that does not
+// must not make the second one the first, with her devices.
+func TestCheckLoginTellsSubjectsApartThatTheDatabaseDoesNot(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		row    bool
+		device bool
+	}{
+		{name: "somebody who signed in", row: true},
+		{name: "somebody with only a device", device: true},
+		{name: "somebody whose access was revoked before they signed in", row: true, device: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := foldingStorage{storage.NewMemoryStorage()}
+			if tc.row {
+				provider := "keycloak"
+				if tc.device {
+					provider = "" // the row names no provider, the devices have to say
+				}
+				if err := s.SaveUser(&storage.User{Subject: "alice", Provider: provider, LastLogin: time.Now()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.device {
+				if err := s.Save(&storage.Device{
+					Owner: "alice", OwnerProvider: "keycloak", Name: "laptop",
+					PublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", Address: "10.44.0.2/32",
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var refused *authruntime.RefusedError
+			if err := checkLogin(s)(&authsession.Identity{Subject: "Alice", Provider: "keycloak"}); !errors.As(err, &refused) {
+				t.Errorf("check = %v, want the sign-in of another subject refused", err)
+			}
+			if err := checkLogin(s)(&authsession.Identity{Subject: "alice", Provider: "keycloak"}); err != nil {
+				t.Errorf("alice herself was refused: %v", err)
+			}
+		})
+	}
+}
+
+// The same against a real MySQL or MariaDB, where the comparison happens.
+func TestCheckLoginTellsSubjectsApartOnMySQL(t *testing.T) {
+	uri := os.Getenv("WG_TEST_MYSQL_URI")
+	if uri == "" {
+		t.Skip("WG_TEST_MYSQL_URI is not set")
+	}
+	s, err := storage.NewStorage(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Open(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	const subject = "login-check-alice"
+	t.Cleanup(func() { _ = s.DeleteUser(subject) })
+	if err := s.SaveUser(&storage.User{Subject: subject, Provider: "keycloak", LastLogin: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, other := range []string{"LOGIN-CHECK-ALICE", "login-check-álice", "login-check-alice\u200b"} {
+		var refused *authruntime.RefusedError
+		if err := checkLogin(s)(&authsession.Identity{Subject: other, Provider: "keycloak"}); !errors.As(err, &refused) {
+			t.Errorf("check of %q = %v, want the sign-in refused", other, err)
+		}
+	}
+	if err := checkLogin(s)(&authsession.Identity{Subject: subject, Provider: "keycloak"}); err != nil {
+		t.Errorf("the user herself was refused: %v", err)
 	}
 }

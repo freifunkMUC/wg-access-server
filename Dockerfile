@@ -24,7 +24,7 @@ COPY ./go.sum ./
 RUN go mod download
 RUN go mod verify
 COPY ./proto/proto/ ./proto/proto/
-COPY ./main.go ./main.go
+COPY ./*.go ./
 COPY ./cmd/ ./cmd/
 COPY ./internal/ ./internal/
 COPY ./buildinfo/ ./buildinfo/

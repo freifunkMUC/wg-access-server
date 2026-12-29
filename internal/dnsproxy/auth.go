@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"sort"
 	"strings"
 	"sync"
 
@@ -22,19 +23,55 @@ type DNSAuth struct {
 	// Lock zoneLock before accessing
 	zone     Zone
 	zoneLock *sync.RWMutex
+	// ambiguous lists the owners left out of the zone, as last warned about
+	ambiguous string
 }
 
 // PushZone replaces the zone. Names are stored in lower case: DNS does not
 // tell "iPhone" from "iphone", and neither may the lookup.
+//
+// Two owners that differ only in case are different people who would share
+// their names in the zone, and which of them a name led to would be a matter
+// of chance. Neither gets names then: no answer is better than the address
+// of somebody else's device.
 func (d *DNSAuth) PushZone(zone Zone) {
 	logrus.Debugln("pushing new auth zone")
+	owners := make(map[string]string, len(zone))
+	ambiguous := map[string]bool{}
+	for key := range zone {
+		folded := strings.ToLower(key.Owner)
+		if first, seen := owners[folded]; seen && first != key.Owner {
+			ambiguous[folded] = true
+		}
+		owners[folded] = key.Owner
+	}
+
 	folded := make(Zone, len(zone))
 	for key, addresses := range zone {
-		folded[ZoneKey{Owner: strings.ToLower(key.Owner), Name: strings.ToLower(key.Name)}] = addresses
+		owner := strings.ToLower(key.Owner)
+		if ambiguous[owner] {
+			continue
+		}
+		folded[ZoneKey{Owner: owner, Name: strings.ToLower(key.Name)}] = addresses
 	}
+
+	names := make([]string, 0, len(ambiguous))
+	for owner := range ambiguous {
+		names = append(names, owner)
+	}
+	sort.Strings(names)
+	left := strings.Join(names, ", ")
+
 	d.zoneLock.Lock()
 	d.zone = folded
+	changed := left != d.ambiguous
+	d.ambiguous = left
 	d.zoneLock.Unlock()
+
+	// said when it changes, not on every rebuild of the zone
+	if changed && left != "" {
+		logrus.Warnf("the devices of these users get no DNS names, because several users have a name that differs only in case: %s", left)
+	}
 }
 
 func (d *DNSAuth) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {

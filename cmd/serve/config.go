@@ -146,8 +146,16 @@ func (cmd *servecmd) ReadConfig() *config.AppConfig {
 	if !cmd.AppConfig.HttpEnabled && !cmd.AppConfig.HTTPS.Enabled {
 		logrus.Fatal("Both the HTTP and the HTTPS listener are disabled - the web UI would not be reachable at all")
 	}
+	// Either of the two turns it on: the flag cannot take back what the
+	// file asks for, and the default of both is off.
+	if cmd.SessionCookieSecure {
+		if cmd.AppConfig.Auth.SessionStore == nil {
+			cmd.AppConfig.Auth.SessionStore = &authconfig.SessionStoreConfig{}
+		}
+		cmd.AppConfig.Auth.SessionStore.Secure = true
+	}
 	if !cmd.AppConfig.HttpEnabled && (cmd.AppConfig.Auth.SessionStore == nil || !cmd.AppConfig.Auth.SessionStore.Secure) {
-		logrus.Info("The web UI is served over HTTPS only: consider setting auth.sessionStore.secure to keep browsers from ever sending the session cookie over plain HTTP")
+		logrus.Info("The web UI is served over HTTPS only: consider setting auth.sessionStore.secure (WG_SESSION_COOKIE_SECURE) to keep browsers from ever sending the session cookie over plain HTTP")
 	}
 	if cmd.AppConfig.HttpEnabled && cmd.AppConfig.HTTPS.Enabled {
 		// Info, not a warning: serving plain HTTP behind a TLS terminating
@@ -201,6 +209,9 @@ func (cmd *servecmd) ReadConfig() *config.AppConfig {
 		if err != nil {
 			logrus.Fatal(fmt.Errorf("failed to generate a bcrypt hash for the provided admin password: %w", err))
 		}
+		// This hash differs at every start. A password the admin set for
+		// themselves must outlive that, so the entry is known by its password.
+		authconfig.RememberGeneratedEntry(string(pw), cmd.AppConfig.AdminPassword)
 		if cmd.AppConfig.Auth.Simple == nil && cmd.AppConfig.Auth.Basic == nil {
 			// basic and simple auth are unset, enable simple auth for the admin user
 			cmd.AppConfig.Auth.Simple = &authconfig.SimpleAuthConfig{}
@@ -221,7 +232,7 @@ func (cmd *servecmd) ReadConfig() *config.AppConfig {
 	// Behind a proxy the header is not this server's to decide, so say so
 	// while there is still time to set the name people actually type.
 	if cmd.AppConfig.ExternalHost == "" && cmd.AppConfig.Auth.ConfiguredEntries() > 0 {
-		logrus.Warn("vpn.externalHost is not set: a passkey is then bound to whatever host the registering request carried, and one registered under a different name will not be offered again. Set it to the name people type to reach this server")
+		logrus.Warn("externalHost is not set: a passkey is then bound to whatever host the registering request carried, and one registered under a different name will not be offered again. Set it to the name people type to reach this server")
 	}
 
 	// we'll generate a private key when using memory://
@@ -257,6 +268,9 @@ func (cmd *servecmd) ReadConfig() *config.AppConfig {
 	}
 	if len(cmd.AppConfig.ClientConfig.DNSServers) == 1 {
 		cmd.AppConfig.ClientConfig.DNSServers = splitByCommaAndTrim(cmd.AppConfig.ClientConfig.DNSServers[0])
+	}
+	if len(cmd.AppConfig.TrustedProxies) == 1 {
+		cmd.AppConfig.TrustedProxies = splitByCommaAndTrim(cmd.AppConfig.TrustedProxies[0])
 	}
 
 	return &cmd.AppConfig

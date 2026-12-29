@@ -17,6 +17,19 @@ import (
 
 type DeviceService struct {
 	DeviceManager *devices.DeviceManager
+	// StillAllowed asks again whether whoever sent a request may still send
+	// it. What hands out access asks it under the lock that taking access
+	// away waits for. Nil asks nothing.
+	StillAllowed func(ctx context.Context) error
+}
+
+// stillAllowed is StillAllowed for one request, in the shape the device
+// manager asks it.
+func (d *DeviceService) stillAllowed(ctx context.Context) func() error {
+	if d.StillAllowed == nil {
+		return nil
+	}
+	return func() error { return d.StillAllowed(ctx) }
 }
 
 func (d *DeviceService) AddDevice(ctx context.Context, request *connect.Request[proto.AddDeviceReq]) (*connect.Response[proto.Device], error) {
@@ -26,7 +39,7 @@ func (d *DeviceService) AddDevice(ctx context.Context, request *connect.Request[
 		return nil, errNotAuthenticated()
 	}
 
-	device, err := d.DeviceManager.AddDevice(user, req.GetName(), req.GetPublicKey(), req.GetPresharedKey(), req.GetManualIpAssignment(), req.GetManualIpv4Address(), req.GetManualIpv6Address())
+	device, err := d.DeviceManager.AddDeviceChecked(d.stillAllowed(ctx), user, req.GetName(), req.GetPublicKey(), req.GetPresharedKey(), req.GetManualIpAssignment(), req.GetManualIpv4Address(), req.GetManualIpv6Address())
 	if err != nil {
 		return nil, deviceError(ctx, err, "failed to add device")
 	}
@@ -160,7 +173,7 @@ func (d *DeviceService) SetDeviceAccess(ctx context.Context, request *connect.Re
 		deviceOwner = req.Owner.Value
 	}
 
-	change := devices.AccessChange{ClearExpiresAt: req.GetClearExpiresAt()}
+	change := devices.AccessChange{ClearExpiresAt: req.GetClearExpiresAt(), StillAllowed: d.stillAllowed(ctx)}
 	if req.Disabled != nil {
 		disabled := req.Disabled.Value
 		change.Disabled = &disabled
@@ -253,6 +266,14 @@ func deviceError(ctx context.Context, err error, fallback string) error {
 	if errors.As(err, &validation) {
 		return connect.NewError(connect.CodeInvalidArgument, validation)
 	}
+	if errors.Is(err, storage.ErrDeviceNotFound) {
+		return connect.NewError(connect.CodeNotFound, errors.New("no such device"))
+	}
+	// what StillAllowed answered is already an error for the client
+	var refused *connect.Error
+	if errors.As(err, &refused) {
+		return refused
+	}
 	return internalError(ctx, err, fallback)
 }
 
@@ -260,8 +281,8 @@ func mapDevice(d *storage.Device) *proto.Device {
 	return &proto.Device{
 		Name:              d.Name,
 		Owner:             d.Owner,
-		OwnerName:         d.OwnerName,
-		OwnerEmail:        d.OwnerEmail,
+		OwnerName:         storage.ValidText(d.OwnerName),
+		OwnerEmail:        storage.ValidText(d.OwnerEmail),
 		OwnerProvider:     d.OwnerProvider,
 		PublicKey:         d.PublicKey,
 		PresharedKey:      d.PresharedKey,
@@ -270,7 +291,7 @@ func mapDevice(d *storage.Device) *proto.Device {
 		LastHandshakeTime: timeToTimestamp(d.LastHandshakeTime),
 		ReceiveBytes:      d.ReceiveBytes,
 		TransmitBytes:     d.TransmitBytes,
-		Endpoint:          d.Endpoint,
+		Endpoint:          storage.ValidText(d.Endpoint),
 		Disabled:          d.Disabled,
 		ExpiresAt:         timeToTimestamp(d.ExpiresAt),
 		Routes:            d.RouteList(),

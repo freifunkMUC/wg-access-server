@@ -43,6 +43,17 @@ type fakeIDP struct {
 	tokenFails bool
 	// discoveryDown makes the discovery document unavailable
 	discoveryDown bool
+	// userInfo is what the UserInfo endpoint answers
+	userInfo map[string]interface{}
+	// noIDToken leaves the ID token out of the token response
+	noIDToken bool
+	// noNonce leaves the nonce claim out of the ID token
+	noNonce bool
+	// stalled keeps the token and UserInfo endpoints from answering until
+	// it is closed, when it is set
+	stalled chan struct{}
+	// stallUserInfo stalls only the UserInfo endpoint
+	stallUserInfo bool
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
@@ -92,6 +103,10 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	})
 
 	handler.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		if idp.stalled != nil && !idp.stallUserInfo {
+			<-idp.stalled
+			return
+		}
 		idp.verifier = r.FormValue("code_verifier")
 		if idp.tokenFails {
 			w.Header().Set("Content-Type", "application/json")
@@ -108,17 +123,31 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 			"exp":   time.Now().Add(time.Hour).Unix(),
 			"nonce": idp.tokenNonce,
 		}
+		if idp.noNonce {
+			delete(claims, "nonce")
+		}
 		for name, value := range idp.extraClaims {
 			claims[name] = value
 		}
-		idToken := idp.signIDToken(t, claims)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		response := map[string]interface{}{
 			"access_token": "test-access-token",
 			"token_type":   "Bearer",
 			"expires_in":   3600,
-			"id_token":     idToken,
-		})
+		}
+		if !idp.noIDToken {
+			response["id_token"] = idp.signIDToken(t, claims)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(response)
+	})
+
+	handler.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		if idp.stalled != nil {
+			<-idp.stalled
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(idp.userInfo)
 	})
 
 	return idp
@@ -197,6 +226,34 @@ func doCallback(t *testing.T, router *mux.Router, state string, cookies []*http.
 	router.ServeHTTP(rec, req)
 
 	return rec
+}
+
+// Somebody who cancels at the provider, or may not use this application
+// there, comes back with an error and no code. That is not a failure of the
+// provider, and there is nothing to exchange.
+func TestOIDCCancelledSignIn(t *testing.T) {
+	_, provider, runtime, router := newOIDCFlow(t)
+	state, _, cookies := doLogin(t, provider, runtime)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "http://wg-access-server.test/callback?state="+url.QueryEscape(state)+"&error=access_denied", nil)
+	for _, cookie := range cookies {
+		req.AddCookie(cookie)
+	}
+	router.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "not completed")
+	assert.Empty(t, rec.Result().Cookies(), "nobody is signed in")
+
+	// without the state of this browser's sign-in it is not even looked at
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "http://wg-access-server.test/callback?state=forged&error=access_denied", nil)
+	for _, cookie := range cookies {
+		req.AddCookie(cookie)
+	}
+	router.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
 func TestOIDCLoginSendsNonce(t *testing.T) {

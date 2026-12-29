@@ -20,12 +20,11 @@ import (
 func oidcFlowFor(t *testing.T, idp *fakeIDP) (*authruntime.Provider, *authruntime.ProviderRuntime, *mux.Router) {
 	t.Helper()
 	config := &OIDCConfig{
-		Name:         "test-oidc",
-		Issuer:       idp.server.URL,
-		ClientID:     idp.clientID,
-		ClientSecret: "test-client-secret",
-		RedirectURL:  "http://wg-access-server.test/callback",
-		// the fake provider has no UserInfo endpoint
+		Name:              "test-oidc",
+		Issuer:            idp.server.URL,
+		ClientID:          idp.clientID,
+		ClientSecret:      "test-client-secret",
+		RedirectURL:       "http://wg-access-server.test/callback",
 		ClaimsFromIDToken: true,
 	}
 	provider := config.Provider()

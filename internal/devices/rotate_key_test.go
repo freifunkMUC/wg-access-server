@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
 )
 
@@ -31,9 +33,8 @@ func TestRotatingAKeyReplacesThePeer(t *testing.T) {
 	if wg.has(old) {
 		t.Error("the replaced key still has a peer")
 	}
-	if !wg.has(fresh) {
-		t.Error("the new key has no peer")
-	}
+	// the peer of the new key comes with the sync, after the firewall rules
+	require.Eventually(t, func() bool { return wg.has(fresh) }, 5*time.Second, 5*time.Millisecond, "the new key has no peer")
 }
 
 // Everything the device is known by stays, which is the difference between
@@ -74,6 +75,7 @@ func TestRotatingAKeyOfABlockedDeviceGivesNoPeer(t *testing.T) {
 	if !device.Disabled {
 		t.Error("the device is no longer blocked")
 	}
+	require.NoError(t, manager.sync())
 	if wg.has(fresh) {
 		t.Error("a blocked device got a peer for its new key")
 	}

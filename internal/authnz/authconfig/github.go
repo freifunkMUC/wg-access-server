@@ -187,11 +187,15 @@ func (c *GithubConfig) Provider() *authruntime.Provider {
 		Name: c.name(),
 		Invoke: func(w http.ResponseWriter, r *http.Request, runtime *authruntime.ProviderRuntime) {
 			state := authutil.RandomString(32)
-			if err := runtime.SetSession(w, r, &authsession.AuthSession{State: &state}); err != nil {
+			// PKCE binds the code to this browser, as for an OIDC provider:
+			// a code that leaks cannot be redeemed by anybody else. GitHub
+			// has no discovery document to say so, and takes S256.
+			verifier := oauth2.GenerateVerifier()
+			if err := runtime.SetSession(w, r, &authsession.AuthSession{State: &state, Verifier: &verifier}); err != nil {
 				http.Error(w, "No session", http.StatusUnauthorized)
 				return
 			}
-			http.Redirect(w, r, oauthConfig.AuthCodeURL(state), http.StatusTemporaryRedirect)
+			http.Redirect(w, r, oauthConfig.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)), http.StatusTemporaryRedirect)
 		},
 		RegisterRoutes: func(router *mux.Router, runtime *authruntime.ProviderRuntime) error {
 			router.HandleFunc(redirectURL.Path, c.callbackHandler(runtime, oauthConfig, apiURL))
@@ -223,7 +227,11 @@ func (c *GithubConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oau
 			return
 		}
 
-		token, err := oauthConfig.Exchange(r.Context(), r.FormValue("code"))
+		var exchangeOptions []oauth2.AuthCodeOption
+		if s.Verifier != nil {
+			exchangeOptions = append(exchangeOptions, oauth2.VerifierOption(*s.Verifier))
+		}
+		token, err := oauthConfig.Exchange(r.Context(), r.FormValue("code"), exchangeOptions...)
 		if err != nil {
 			logrus.Error(fmt.Errorf("failed to exchange the GitHub authorization code: %w", err))
 			http.Error(w, "The sign-in with GitHub failed", http.StatusBadGateway)
@@ -321,8 +329,18 @@ func (c *GithubConfig) allowed(ctx context.Context, api *githubAPI, id int64, lo
 	if c.listed(c.Users, "users", id, login) || intersectsFold(c.Teams, teams) {
 		return true, nil
 	}
+	// An organization that answers 403 - it blocks this OAuth app, or asks
+	// for a single sign-on the token does not have - says nothing about the
+	// others, so they are still asked. It is no "yes" either: when none of
+	// them confirms the membership, the failure is what is reported.
+	var forbidden error
 	for _, org := range c.Organizations {
 		member, err := api.isMember(ctx, org)
+		if errors.Is(err, errForbidden) {
+			logrus.Warnf("GitHub does not let this app ask about the organization %q, trying the others: %v", org, err)
+			forbidden = err
+			continue
+		}
 		if err != nil {
 			return false, err
 		}
@@ -330,7 +348,7 @@ func (c *GithubConfig) allowed(ctx context.Context, api *githubAPI, id int64, lo
 			return true, nil
 		}
 	}
-	return false, nil
+	return false, forbidden
 }
 
 // githubAPI calls the REST API on behalf of the signed in user.
@@ -341,6 +359,9 @@ type githubAPI struct {
 
 // errNotFound is GitHub's answer for a membership that does not exist.
 var errNotFound = errors.New("not found")
+
+// errForbidden is GitHub's answer for something this app may not ask.
+var errForbidden = errors.New("forbidden")
 
 func (a *githubAPI) get(ctx context.Context, path string, into any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.baseURL+path, nil)
@@ -358,6 +379,9 @@ func (a *githubAPI) get(ctx context.Context, path string, into any) error {
 
 	if res.StatusCode == http.StatusNotFound {
 		return errNotFound
+	}
+	if res.StatusCode == http.StatusForbidden {
+		return fmt.Errorf("GET %s: %s: %w", path, res.Status, errForbidden)
 	}
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s: %s", path, res.Status)

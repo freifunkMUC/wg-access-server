@@ -32,7 +32,10 @@ export const TwoFactor = observer(function TwoFactor() {
   const [error, setError] = useState<string>();
   const [working, setWorking] = useState(false);
 
-  const enabled = !!AppState.info?.twoFactorEnabled;
+  // The authenticator app, which is what this section sets up and turns off.
+  // twoFactorEnabled is also set by a passkey alone, with no app to show.
+  const enabled = !!AppState.info?.authenticatorAppEnabled;
+  const passkeys = AppState.info?.passkeys ?? 0;
   const left = AppState.info?.recoveryCodesLeft ?? 0;
 
   const refreshInfo = async () => {
@@ -245,7 +248,10 @@ export const TwoFactor = observer(function TwoFactor() {
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                helperText="Asked for, so that a browser you left signed in cannot turn it off"
+                helperText={
+                  'Asked for, so that a browser you left signed in cannot turn it off.' +
+                  (passkeys > 0 ? ' Your passkeys stay and are still asked for when you sign in.' : '')
+                }
               />
               <Button type="submit" variant="outlined" color="error" disabled={working} sx={{ mt: 1 }}>
                 Turn it off

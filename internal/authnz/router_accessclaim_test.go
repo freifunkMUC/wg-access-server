@@ -113,11 +113,10 @@ func TestClaimsMiddlewareMultipleOIDCExplicitNameWinsOverMapKey(t *testing.T) {
 	user := &authsession.Identity{Provider: "sso", Subject: "alice"}
 	expectNotAuthorized(t, mw(user))
 
-	// ...but the map key "corp" no longer identifies this provider
+	// ...but the map key "corp" no longer identifies this provider, or any
 	user = &authsession.Identity{Provider: "corp", Subject: "alice"}
-	if err := mw(user); err != nil {
-		t.Fatalf("expected nil error for non-matching provider name, got %v", err)
-	}
+	user.Claims.Add("vpn-access", "true")
+	expectNotAuthorized(t, mw(user))
 }
 
 // Regression: the legacy top-level auth.oidc accessClaim must still be enforced.
@@ -228,7 +227,8 @@ func TestClaimsMiddlewareAdminElevationUntouched(t *testing.T) {
 // still carries its claims; the check has to ask on every request.
 func TestClaimsMiddlewareRefusesARevokedUser(t *testing.T) {
 	revoked := map[string]bool{"alice": true}
-	mw := ClaimsMiddleware(appConfig(authconfig.AuthConfig{}), func(subject string) (bool, error) {
+	auth := authconfig.AuthConfig{Multiple: map[string]*authconfig.ProviderConfig{"corp": {OIDC: &authconfig.OIDCConfig{}}}}
+	mw := ClaimsMiddleware(appConfig(auth), func(subject string) (bool, error) {
 		return revoked[subject], nil
 	})
 

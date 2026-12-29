@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sirupsen/logrus"
-
 	"github.com/freifunkMUC/wg-access-server/internal/network"
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
 )
@@ -102,6 +100,14 @@ func normalizeRoutes(routes []string) ([]netip.Prefix, error) {
 			return nil, invalid("'%s' is not a network in CIDR notation, like '192.168.5.0/24'.", route)
 		}
 
+		// "::ffff:10.0.0.0/104" is an IPv6 prefix here and an IPv4 network
+		// to the kernel and the firewall, so the checks below would compare
+		// it with the wrong family. The addresses of a device are refused
+		// in this spelling for the same reason.
+		if prefix.Addr().Is4In6() {
+			return nil, invalid("'%s' is an IPv4 network written as IPv6. Write it as IPv4, like '192.168.5.0/24'.", route)
+		}
+
 		// A default route would send everything the clients have - and with
 		// the kernel route, everything this server has - into one device.
 		if prefix.Bits() == 0 {
@@ -149,6 +155,10 @@ func (d *DeviceManager) checkRoutes(routes []netip.Prefix, device *storage.Devic
 	}
 
 	for _, route := range routes {
+		// A family without a VPN network has no firewall rules either.
+		if !d.familyEnabled(route) {
+			return invalid("'%s' is of an address family this server has no VPN network in.", route)
+		}
 		for _, prefix := range vpn {
 			if prefix.Overlaps(route) {
 				return invalid("'%s' overlaps the VPN network '%s', which the server hands out itself.", route, prefix)
@@ -228,29 +238,28 @@ func (d *DeviceManager) Resync() {
 
 // syncFirewallState works out what the firewall has to be built from and hands
 // it over, unless it is what the firewall was built from last. A failure is
-// not remembered, so the next change tries again.
-func (d *DeviceManager) syncFirewallState(devices []*storage.Device) {
+// not remembered, so the next sync tries again.
+func (d *DeviceManager) syncFirewallState(devices []*storage.Device) error {
 	if d.firewallSync == nil {
-		return
+		return nil
 	}
 
 	state, err := d.firewallState(devices)
 	if err != nil {
-		logrus.Warn(fmt.Errorf("failed to work out the firewall rules: %w", err))
-		return
+		return fmt.Errorf("failed to work out the firewall rules: %w", err)
 	}
 
 	d.firewallMu.Lock()
 	defer d.firewallMu.Unlock()
 	if state.key() == d.firewall.key() {
-		return
+		return nil
 	}
 
 	if err := d.firewallSync(state); err != nil {
-		logrus.Error(fmt.Errorf("failed to update the firewall rules: %w", err))
-		return
+		return fmt.Errorf("failed to update the firewall rules: %w", err)
 	}
 	d.firewall = state
+	return nil
 }
 
 // firewallState collects what the rules are made of: the networks behind the
@@ -274,11 +283,13 @@ func (d *DeviceManager) firewallState(devices []*storage.Device) (FirewallState,
 	state := FirewallState{Routed: []string{}, Policies: map[string][]string{}}
 	now := time.Now()
 	for _, device := range devices {
-		state.Routed = append(state.Routed, device.RouteList()...)
-
+		// Its peer is gone and with it the route into the tunnel. Rules
+		// that still accepted its networks would then let the clients out
+		// to wherever the host routes those addresses otherwise.
 		if !device.AccessAllowed(now) {
 			continue
 		}
+		state.Routed = append(state.Routed, device.RouteList()...)
 		for _, policy := range policiesOf[device.Owner] {
 			state.Policies[policy] = append(state.Policies[policy], network.SplitAddresses(device.Address)...)
 			state.Policies[policy] = append(state.Policies[policy], device.RouteList()...)

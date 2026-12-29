@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sirupsen/logrus"
+
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
 )
 
@@ -70,22 +72,65 @@ func NewTwoFactor(s storage.UserStorage, passwords *Passwords, issuer string) *T
 
 // Enabled says whether this person is asked for a second factor when they
 // sign in - a code from their app, or a passkey.
+//
+// When the storage cannot say, the answer is yes. A password would otherwise
+// be the whole sign-in for as long as the database does not answer, for
+// somebody who set a second factor up so that it never is. Nobody signs in
+// with a second factor that cannot be read either, so this only costs the
+// people without one a sign-in during the failure.
 func (t *TwoFactor) Enabled(subject string) bool {
-	if t.passkeys != nil && t.passkeys.Has(subject) {
-		return true
+	if t.passkeys != nil {
+		passkeys, err := t.passkeys.List(subject)
+		if err != nil {
+			logrus.Warn(fmt.Errorf("failed to read the passkeys of %q, asking for a second factor: %w", subject, err))
+			return true
+		}
+		if len(passkeys) > 0 {
+			return true
+		}
 	}
 	return t.CodesEnabled(subject)
 }
 
 // CodesEnabled is the narrower question: whether they have an authenticator
 // app set up. The UI asks it to know what to offer, and the sign-in asks it
-// to know whether a code field is worth showing.
+// to know whether a code field is worth showing. It answers yes when the
+// storage cannot say, for the reason Enabled does.
 func (t *TwoFactor) CodesEnabled(subject string) bool {
 	user, err := t.storage.GetUser(subject)
-	if err != nil || user == nil {
+	switch {
+	case errors.Is(err, storage.ErrUserNotFound):
+		return false
+	case err != nil:
+		logrus.Warn(fmt.Errorf("failed to read the second factor of %q, asking for a code: %w", subject, err))
+		return true
+	case user == nil:
 		return false
 	}
 	return user.TwoFactorEnabled()
+}
+
+// Guards says whether this person has something here that stands between
+// their configured password and their account: a second factor, or a password
+// they set for themselves. Forgetting the user forgets those as well.
+func (t *TwoFactor) Guards(subject string) (bool, error) {
+	user, err := t.storage.GetUser(subject)
+	switch {
+	case errors.Is(err, storage.ErrUserNotFound):
+		// no row, but the passkeys are kept apart from it
+	case err != nil:
+		return false, fmt.Errorf("failed to read the user: %w", err)
+	case user.TwoFactorEnabled() || user.PasswordHash != "":
+		return true, nil
+	}
+	if t.passkeys == nil {
+		return false, nil
+	}
+	passkeys, err := t.passkeys.List(subject)
+	if err != nil {
+		return false, fmt.Errorf("failed to read the passkeys: %w", err)
+	}
+	return len(passkeys) > 0, nil
 }
 
 // Start begins an enrolment: a fresh secret, and the URI the QR code holds.
@@ -134,7 +179,11 @@ func (t *TwoFactor) Confirm(subject string, code string) ([]string, error) {
 	if user.TotpSecret == "" {
 		return nil, ErrNoTwoFactor
 	}
-	if !CheckTOTP(user.TotpSecret, code, t.now()) {
+	// The step is remembered as for a sign-in: the code that turns the
+	// second factor on was typed where somebody may have seen it, and must
+	// not sign anybody in afterwards.
+	step, ok := CheckTOTPStep(user.TotpSecret, code, t.now())
+	if !ok {
 		return nil, ErrWrongCode
 	}
 
@@ -148,6 +197,7 @@ func (t *TwoFactor) Confirm(subject string, code string) ([]string, error) {
 		Secret:    user.TotpSecret,
 		EnabledAt: &enabled,
 		Recovery:  strings.Join(hashes, ","),
+		LastStep:  step,
 	}); err != nil {
 		return nil, fmt.Errorf("failed to store the second factor: %w", err)
 	}
@@ -171,31 +221,23 @@ func (t *TwoFactor) Check(subject string, given string) bool {
 		// somebody in must not sign anybody in again. Anything up to the
 		// last accepted step is refused, which also covers the step before
 		// it that the clock skew window would otherwise still take.
-		if step <= user.TotpLastStep {
-			return false
-		}
-		state := user.TOTP()
-		state.LastStep = step
-		if err := t.storage.SetUserTOTP(subject, state); err != nil {
-			// The code was right, but it would stay usable. Refusing is the
-			// safe way to be wrong here.
-			return false
-		}
-		return true
+		//
+		// The storage compares and writes in one statement: with several
+		// replicas the lock above is not shared, and the database is the
+		// only place that can say which of two sign-ins was first. A
+		// failure refuses, which is the safe way to be wrong here.
+		used, err := t.storage.UseTOTPStep(subject, step)
+		return err == nil && used
 	}
 
-	left, used := useRecoveryCode(user.TotpRecovery, given)
-	if !used {
+	left, found := useRecoveryCode(user.TotpRecovery, given)
+	if !found {
 		return false
 	}
-	state := user.TOTP()
-	state.Recovery = left
-	if err := t.storage.SetUserTOTP(subject, state); err != nil {
-		// The code was right, but it would stay usable. Refusing the sign-in
-		// is the safe way to be wrong here.
-		return false
-	}
-	return true
+	// Only while the codes are still the ones read above: the same one sent
+	// to another replica, or a reset in between, makes this one too late.
+	used, err := t.storage.UseRecoveryCode(subject, user.TotpRecovery, left)
+	return err == nil && used
 }
 
 // ReplaceRecoveryCodes hands out a fresh set and forgets the old one. It is
@@ -266,19 +308,42 @@ func (t *TwoFactor) Disable(subject string, password string) error {
 	if err := t.passwords.Verify(subject, password); err != nil {
 		return err
 	}
+	// This turns the authenticator app off, and passkeys are removed one by
+	// one. With no app there is nothing to turn off, and saying it worked
+	// would leave somebody believing their passkey is no longer asked for.
+	if user, err := t.storage.GetUser(subject); err != nil || user == nil || !user.TwoFactorEnabled() {
+		return ErrNoTwoFactor
+	}
 	return t.clear(subject)
 }
 
 // Reset takes the second factor away without a password, for an admin helping
 // somebody whose phone is gone. Their password alone signs them in again, so
 // it is as much trust as handing out a password.
+//
+// All of it goes: the authenticator app and every passkey. A passkey left
+// behind would still be asked for, and the device that is gone - lost, or
+// taken - is where it is.
 func (t *TwoFactor) Reset(subject string) error {
 	user, err := t.storage.GetUser(subject)
 	if err != nil || user == nil {
 		return ErrNoPasswordHere
 	}
-	if !user.TwoFactorEnabled() && user.TotpSecret == "" {
+
+	var passkeys []*storage.Passkey
+	if t.passkeys != nil {
+		if passkeys, err = t.passkeys.List(subject); err != nil {
+			return fmt.Errorf("failed to read the passkeys: %w", err)
+		}
+	}
+	if !user.TwoFactorEnabled() && user.TotpSecret == "" && len(passkeys) == 0 {
 		return ErrNoTwoFactor
+	}
+
+	for _, passkey := range passkeys {
+		if err := t.passkeys.Delete(subject, passkey.ID); err != nil && !errors.Is(err, ErrNoPasskey) {
+			return err
+		}
 	}
 	return t.clear(subject)
 }

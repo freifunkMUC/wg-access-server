@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authruntime"
+	"github.com/sirupsen/logrus"
 )
 
 type ProviderConfig struct {
@@ -86,6 +87,9 @@ func (c *AuthConfig) Validate() error {
 			return fmt.Errorf("%s share the name %q: their users could not be told apart, give each provider its own", strings.Join(where, " and "), name)
 		}
 	}
+	if name, written, ok := c.formerlyUnnamedProvider(); ok && !written {
+		logrus.Warnf("An identity provider has no 'name' and is called %q. Set exactly that name in the configuration: sessions and API tokens from v1.6.0 and before keep working under it, and any other name makes its users somebody of another provider", name)
+	}
 	return nil
 }
 
@@ -98,10 +102,10 @@ func (c *AuthConfig) identityProviderNames() map[string][]string {
 	}
 
 	if c.OIDC != nil {
-		add(c.OIDC.Name, "auth.oidc")
+		add(c.OIDC.name(), "auth.oidc")
 	}
 	if c.Gitlab != nil {
-		add(c.Gitlab.Name, "auth.gitlab")
+		add(c.Gitlab.name(""), "auth.gitlab")
 	}
 	if c.Github != nil {
 		add(c.Github.name(), "auth.github")
@@ -118,7 +122,7 @@ func (c *AuthConfig) identityProviderNames() map[string][]string {
 			add(name, "auth.multiple."+key+".oidc")
 		}
 		if provider.Gitlab != nil {
-			add(provider.Gitlab.Name, "auth.multiple."+key+".gitlab")
+			add(provider.Gitlab.name(key), "auth.multiple."+key+".gitlab")
 		}
 		if provider.Github != nil {
 			name := provider.Github.Name
@@ -129,6 +133,59 @@ func (c *AuthConfig) identityProviderNames() map[string][]string {
 		}
 	}
 	return names
+}
+
+// IdentityProviderNames returns the names the users of the configured
+// identity providers carry. A session or an API token naming another one
+// belongs to a provider that was removed or renamed.
+func (c *AuthConfig) IdentityProviderNames() map[string]bool {
+	names := map[string]bool{}
+	for name := range c.identityProviderNames() {
+		names[name] = true
+	}
+	return names
+}
+
+// FormerlyUnnamedProvider returns the name of the one identity provider
+// whose users were stored with an empty provider name before the defaults
+// existed: sessions and API tokens from then still say "", and mean this
+// provider. That is one without a name in the configuration, which runs under
+// its default - and still one whose name is that default written out, which
+// is what the start-up warning asks for. With several such providers nobody
+// can tell which one "" was, and there is no answer.
+func (c *AuthConfig) FormerlyUnnamedProvider() (string, bool) {
+	name, _, ok := c.formerlyUnnamedProvider()
+	return name, ok
+}
+
+// formerlyUnnamedProvider also says whether the name is written in the
+// configuration by now.
+func (c *AuthConfig) formerlyUnnamedProvider() (name string, written bool, ok bool) {
+	type candidate struct {
+		name    string
+		written bool
+	}
+	var candidates []candidate
+	add := func(configured, byDefault string) {
+		if configured == "" || configured == byDefault {
+			candidates = append(candidates, candidate{name: byDefault, written: configured != ""})
+		}
+	}
+	if c.OIDC != nil {
+		add(c.OIDC.Name, DefaultOIDCName)
+	}
+	if c.Gitlab != nil {
+		add(c.Gitlab.Name, DefaultGitlabName)
+	}
+	for key, provider := range c.Multiple {
+		if provider != nil && provider.Gitlab != nil {
+			add(provider.Gitlab.Name, key)
+		}
+	}
+	if len(candidates) != 1 {
+		return "", false, false
+	}
+	return candidates[0].name, candidates[0].written, true
 }
 
 // PolicyNames returns the access policies the rules of each provider name,
@@ -258,7 +315,16 @@ func (c *AuthConfig) Providers() []*authruntime.Provider {
 		providers = append(providers, c.Simple.Provider())
 	}
 
-	for name, providerConfig := range c.Multiple {
+	// In the order of their keys, not in the one Go happens to walk the map
+	// in: /signin/{index} counts through this list, and has to mean the same
+	// provider after a restart and on every replica.
+	keys := make([]string, 0, len(c.Multiple))
+	for name := range c.Multiple {
+		keys = append(keys, name)
+	}
+	sort.Strings(keys)
+	for _, name := range keys {
+		providerConfig := c.Multiple[name]
 		if providerConfig.OIDC != nil {
 			// Set the name if not already set
 			if providerConfig.OIDC.Name == "" {
@@ -267,7 +333,7 @@ func (c *AuthConfig) Providers() []*authruntime.Provider {
 			providers = append(providers, providerConfig.OIDC.Provider())
 		}
 		if providerConfig.Gitlab != nil {
-			providers = append(providers, providerConfig.Gitlab.Provider())
+			providers = append(providers, providerConfig.Gitlab.provider(name))
 		}
 		if providerConfig.Github != nil {
 			if providerConfig.Github.Name == "" {
