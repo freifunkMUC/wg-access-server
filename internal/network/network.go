@@ -210,6 +210,18 @@ func ConfigureForwarding(options ForwardingOptions) error {
 	return configureIPTables(options)
 }
 
+// RemoveForwarding takes away the rules ConfigureForwarding set up with the
+// given backend, for a shutdown. The caller has to have removed the WireGuard
+// interface first: the rules are what restricts its peers.
+func RemoveForwarding(firewall string) {
+	switch firewall {
+	case FirewallNftables:
+		removeNftables()
+	case FirewallIPTables:
+		removeIPTables()
+	}
+}
+
 // family is one address family with the settings that apply to it. Both
 // firewall backends work through these, so that IPv4 and IPv6 cannot drift
 // apart.

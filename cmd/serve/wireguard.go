@@ -84,7 +84,14 @@ func (cmd *servecmd) startWireGuard(conf *config.AppConfig, vpn vpnAddressing) (
 		if err := hooks.Run(hooks.PreDown, conf.WireGuard.Interface, conf.WireGuard.PreDown); err != nil {
 			logrus.Error(err)
 		}
-		_ = wg.Close()
+		// The rules go only once the interface is gone: with the interface
+		// still there, taking them away would forward for its peers
+		// without any restriction.
+		if err := wg.Close(); err != nil {
+			logrus.Error(fmt.Errorf("failed to remove the WireGuard interface, leaving the firewall rules in place: %w", err))
+		} else {
+			network.RemoveForwarding(conf.VPN.Firewall)
+		}
 		if err := hooks.Run(hooks.PostDown, conf.WireGuard.Interface, conf.WireGuard.PostDown); err != nil {
 			logrus.Error(err)
 		}

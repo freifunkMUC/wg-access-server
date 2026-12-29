@@ -189,6 +189,10 @@ Both backends set up the same rules. Switching between `iptables` and `nftables`
 of the other one, so no old reject keeps applying next to the new rules. `none` leaves any rules of
 an earlier start in place.
 
+When the server shuts down, it removes its rules again, after the WireGuard interface - not before,
+and not if the interface could not be removed: without the rules it would forward unrestricted. A
+server that is killed leaves the interface and the rules in place; the next start replaces both.
+
 Accepting a packet only ends the chain it is in. Another firewall on the host - firewalld, ufw,
 Docker's own rules - can still drop what wg-access-server accepts, with either backend. If clients
 can connect but reach nothing, look there.
