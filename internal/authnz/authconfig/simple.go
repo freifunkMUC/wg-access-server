@@ -103,8 +103,10 @@ func simpleAuthPostEndpoint(c *SimpleAuthConfig, runtime *authruntime.ProviderRu
 		// username or a password too long to be anybody's.
 		attempted := u != "" && p != "" && len(u) <= maxUsernameLength && len(p) <= maxPasswordLength
 		var ok bool
+		var mark string
 		if attempted {
 			ok, err = throttle.checkPassword(r.Context(), u, r.RemoteAddr, func() bool {
+				mark = passwordMark(runtime, u)
 				return checkCreds(c.Users, u, p, runtime)
 			})
 			if err != nil {
@@ -123,12 +125,18 @@ func simpleAuthPostEndpoint(c *SimpleAuthConfig, runtime *authruntime.ProviderRu
 			// A right password is the whole login only for somebody without
 			// a second factor. For everybody else it is half of one.
 			if runtime.TwoFactorRequired(u) {
-				askForCode(w, r, runtime, u)
+				askForCode(w, r, runtime, u, mark)
 				return
 			}
 
-			err = runtime.SetSession(w, r, sessionFor(u))
+			session := sessionFor(u)
+			err = runtime.SetSession(w, r, session)
 			if err == nil {
+				if passwordChangedSince(w, r, runtime, session, mark) {
+					w.WriteHeader(http.StatusForbidden)
+					renderLoginError(w, runtime, passwordChangedText)
+					return
+				}
 				runtime.Done(w, r)
 				return
 			}
@@ -178,12 +186,13 @@ func sessionFor(username string) *authsession.AuthSession {
 }
 
 // askForCode remembers whose password was right and asks for their code.
-func askForCode(w http.ResponseWriter, r *http.Request, runtime *ProviderRuntime, username string) {
+func askForCode(w http.ResponseWriter, r *http.Request, runtime *ProviderRuntime, username string, mark string) {
 	err := runtime.SetSession(w, r, &authsession.AuthSession{
 		Pending: &authsession.PendingLogin{
-			Subject:  username,
-			Provider: SimpleAuthProvider,
-			Until:    time.Now().Add(pendingFor),
+			Subject:      username,
+			Provider:     SimpleAuthProvider,
+			Until:        time.Now().Add(pendingFor),
+			PasswordMark: mark,
 		},
 	})
 	if err != nil {
@@ -226,8 +235,14 @@ func finishWithCode(w http.ResponseWriter, r *http.Request, runtime *ProviderRun
 
 	throttle.recordSuccess(username)
 	throttle.secondFactorSucceeded(username)
-	if err := runtime.SetSession(w, r, sessionFor(username)); err != nil {
+	signedIn := sessionFor(username)
+	if err := runtime.SetSession(w, r, signedIn); err != nil {
 		sessionNotStarted(w, r, err, "after the second factor")
+		return
+	}
+	// the password step may be minutes old
+	if passwordChangedSince(w, r, runtime, signedIn, session.Pending.PasswordMark) {
+		runtime.Restart(w, r)
 		return
 	}
 	runtime.Done(w, r)
@@ -325,8 +340,13 @@ func finishWithPasskey(w http.ResponseWriter, r *http.Request, runtime *Provider
 
 	throttle.recordSuccess(username)
 	throttle.secondFactorSucceeded(username)
-	if err := runtime.SetSession(w, r, sessionFor(username)); err != nil {
+	signedIn := sessionFor(username)
+	if err := runtime.SetSession(w, r, signedIn); err != nil {
 		sessionNotStarted(w, r, err, "after the passkey")
+		return
+	}
+	if passwordChangedSince(w, r, runtime, signedIn, session.Pending.PasswordMark) {
+		runtime.Restart(w, r)
 		return
 	}
 	runtime.Done(w, r)

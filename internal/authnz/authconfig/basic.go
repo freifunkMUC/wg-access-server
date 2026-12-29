@@ -60,9 +60,11 @@ func basicAuthLogin(c *BasicAuthConfig, runtime *authruntime.ProviderRuntime, th
 		// long to be anybody's is not kept, logged or hashed either.
 		attempted := u != "" && len(u) <= maxUsernameLength && len(p) <= maxPasswordLength
 		var ok bool
+		var mark string
 		if attempted {
 			var err error
 			ok, err = throttle.checkPassword(r.Context(), u, r.RemoteAddr, func() bool {
+				mark = passwordMark(runtime, u)
 				return checkCreds(c.Users, u, p, runtime)
 			})
 			if err != nil {
@@ -93,15 +95,20 @@ func basicAuthLogin(c *BasicAuthConfig, runtime *authruntime.ProviderRuntime, th
 			}
 
 			throttle.recordSuccess(u)
-			err := runtime.SetSession(w, r, &authsession.AuthSession{
+			session := &authsession.AuthSession{
 				Identity: &authsession.Identity{
 					Provider: BasicAuthProvider,
 					Subject:  u,
 					Name:     u,
 					Email:    "", // basic auth has no email
 				},
-			})
+			}
+			err := runtime.SetSession(w, r, session)
 			if err == nil {
+				if passwordChangedSince(w, r, runtime, session, mark) {
+					http.Error(w, passwordChangedText, http.StatusForbidden)
+					return
+				}
 				runtime.Done(w, r)
 				return
 			}

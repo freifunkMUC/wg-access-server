@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/gorilla/sessions"
+	"github.com/sirupsen/logrus"
 )
 
 type Provider struct {
@@ -208,6 +209,18 @@ func (p *ProviderRuntime) SetSession(w http.ResponseWriter, r *http.Request, s *
 
 func (p *ProviderRuntime) GetSession(r *http.Request) (*authsession.AuthSession, error) {
 	return authsession.GetSession(p.store, p.browserSessions, r)
+}
+
+// TakeBack ends a session that SetSession has just started for this request
+// and withdraws its cookie, for a sign-in that turns out not to stand.
+func (p *ProviderRuntime) TakeBack(w http.ResponseWriter, r *http.Request, s *authsession.AuthSession) {
+	if s.ID != "" && p.browserSessions != nil {
+		if err := p.browserSessions.End(s.ID); err != nil {
+			logrus.Error(fmt.Errorf("failed to end a session that must not stand: %w", err))
+		}
+	}
+	w.Header().Del("Set-Cookie")
+	_ = p.ClearSession(w, r)
 }
 
 func (p *ProviderRuntime) ClearSession(w http.ResponseWriter, r *http.Request) error {
