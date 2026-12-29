@@ -297,7 +297,16 @@ func (c *AuthConfig) Providers() []*authruntime.Provider {
 		providers = append(providers, c.Simple.Provider())
 	}
 
-	for name, providerConfig := range c.Multiple {
+	// In the order of their keys, not in the one Go happens to walk the map
+	// in: /signin/{index} counts through this list, and has to mean the same
+	// provider after a restart and on every replica.
+	keys := make([]string, 0, len(c.Multiple))
+	for name := range c.Multiple {
+		keys = append(keys, name)
+	}
+	sort.Strings(keys)
+	for _, name := range keys {
+		providerConfig := c.Multiple[name]
 		if providerConfig.OIDC != nil {
 			// Set the name if not already set
 			if providerConfig.OIDC.Name == "" {

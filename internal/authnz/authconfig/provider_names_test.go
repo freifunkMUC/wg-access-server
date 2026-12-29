@@ -153,3 +153,27 @@ func TestFormerlyUnnamedProvider(t *testing.T) {
 		})
 	}
 }
+
+// The sign-in buttons link to /signin/{index}, counted through the list of
+// providers. A link, a bookmark or a second replica must find the same
+// provider behind a number, so the list has an order of its own.
+func TestProvidersUnderMultipleKeepTheirOrder(t *testing.T) {
+	github := func() *GithubConfig {
+		return &GithubConfig{ClientID: "id", ClientSecret: "secret", RedirectURL: "https://vpn.example.com/callback", Users: []string{"alice:7"}}
+	}
+	want := []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot"}
+
+	for range 20 {
+		config := AuthConfig{Multiple: map[string]*ProviderConfig{}}
+		for _, key := range want {
+			config.Multiple[key] = &ProviderConfig{Github: github()}
+		}
+		var got []string
+		for _, provider := range config.Providers() {
+			got = append(got, provider.Name)
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("providers in the order %v, want %v", got, want)
+		}
+	}
+}
