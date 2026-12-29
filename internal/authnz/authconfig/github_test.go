@@ -1,6 +1,8 @@
 package authconfig
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -34,6 +36,8 @@ type fakeGithub struct {
 	emails []map[string]any
 	// failMemberships makes the membership lookup fail
 	failMemberships bool
+	// verifier is the code_verifier the last token request carried
+	verifier string
 }
 
 const fakeGithubToken = "gho_test"
@@ -50,6 +54,7 @@ func newFakeGithub(t *testing.T) *fakeGithub {
 			http.Error(w, "bad code", http.StatusBadRequest)
 			return
 		}
+		gh.verifier = r.FormValue("code_verifier")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"access_token":%q,"token_type":"bearer"}`, fakeGithubToken)
 	})
@@ -375,4 +380,31 @@ func TestGithubCancelledSignIn(t *testing.T) {
 
 func TestGithubComSubject(t *testing.T) {
 	assert.Equal(t, "github:42", (&GithubConfig{}).subject(42))
+}
+
+// GitHub binds a code to the browser that asked for it when the sign-in sends
+// a PKCE challenge, so it always does: a code that leaks - into the log of a
+// proxy, or the browser history - is of no use to anybody else.
+func TestGithubSignInUsesPKCE(t *testing.T) {
+	gh := newFakeGithub(t)
+	gh.orgs["my-org"] = "active"
+	config := gh.config()
+	config.Organizations = []string{"my-org"}
+	provider, runtime, router := newGithubFlow(t, config)
+
+	query, cookies := loginLocation(t, provider, runtime)
+	require.Equal(t, "S256", query.Get("code_challenge_method"))
+	challenge := query.Get("code_challenge")
+	require.NotEmpty(t, challenge)
+
+	rec := doCallback(t, router, query.Get("state"), cookies)
+	require.Equal(t, http.StatusSeeOther, rec.Code, "body: %s", rec.Body.String())
+
+	require.NotEmpty(t, gh.verifier, "the token endpoint got no code_verifier")
+	sum := sha256.Sum256([]byte(gh.verifier))
+	assert.Equal(t, challenge, base64.RawURLEncoding.EncodeToString(sum[:]))
+
+	// a fresh one for every sign-in
+	again, _ := loginLocation(t, provider, runtime)
+	assert.NotEqual(t, challenge, again.Get("code_challenge"))
 }

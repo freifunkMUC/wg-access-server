@@ -187,11 +187,15 @@ func (c *GithubConfig) Provider() *authruntime.Provider {
 		Name: c.name(),
 		Invoke: func(w http.ResponseWriter, r *http.Request, runtime *authruntime.ProviderRuntime) {
 			state := authutil.RandomString(32)
-			if err := runtime.SetSession(w, r, &authsession.AuthSession{State: &state}); err != nil {
+			// PKCE binds the code to this browser, as for an OIDC provider:
+			// a code that leaks cannot be redeemed by anybody else. GitHub
+			// has no discovery document to say so, and takes S256.
+			verifier := oauth2.GenerateVerifier()
+			if err := runtime.SetSession(w, r, &authsession.AuthSession{State: &state, Verifier: &verifier}); err != nil {
 				http.Error(w, "No session", http.StatusUnauthorized)
 				return
 			}
-			http.Redirect(w, r, oauthConfig.AuthCodeURL(state), http.StatusTemporaryRedirect)
+			http.Redirect(w, r, oauthConfig.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)), http.StatusTemporaryRedirect)
 		},
 		RegisterRoutes: func(router *mux.Router, runtime *authruntime.ProviderRuntime) error {
 			router.HandleFunc(redirectURL.Path, c.callbackHandler(runtime, oauthConfig, apiURL))
@@ -223,7 +227,11 @@ func (c *GithubConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oau
 			return
 		}
 
-		token, err := oauthConfig.Exchange(r.Context(), r.FormValue("code"))
+		var exchangeOptions []oauth2.AuthCodeOption
+		if s.Verifier != nil {
+			exchangeOptions = append(exchangeOptions, oauth2.VerifierOption(*s.Verifier))
+		}
+		token, err := oauthConfig.Exchange(r.Context(), r.FormValue("code"), exchangeOptions...)
 		if err != nil {
 			logrus.Error(fmt.Errorf("failed to exchange the GitHub authorization code: %w", err))
 			http.Error(w, "The sign-in with GitHub failed", http.StatusBadGateway)
