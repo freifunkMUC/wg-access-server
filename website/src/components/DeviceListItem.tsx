@@ -14,8 +14,7 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import { box_keyPair, randomBytes } from 'tweetnacl-ts';
-import numeral from 'numeral';
-import { deviceAccess, lastSeen } from '../Util';
+import { deviceAccess, formatBytes, lastSeen } from '../Util';
 import { AppState } from '../AppState';
 import { PopoverDisplay } from './PopoverDisplay';
 import { Device } from '../sdk/devices_pb';
@@ -146,8 +145,8 @@ export const DeviceListItem = observer(function DeviceListItem({ device, onChang
         ...(metadata && device.connected
           ? [
               ['Endpoint', device.endpoint] as Row,
-              ['Download', numeral(device.transmitBytes).format('0b')] as Row,
-              ['Upload', numeral(device.receiveBytes).format('0b')] as Row,
+              ['Download', formatBytes(device.transmitBytes)] as Row,
+              ['Upload', formatBytes(device.receiveBytes)] as Row,
             ]
           : []),
         ...(metadata && !device.connected ? [['Disconnected'] as Row] : []),

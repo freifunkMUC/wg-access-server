@@ -31,9 +31,8 @@ import { confirm } from '../../components/Present';
 import { toast } from '../../components/Toast';
 import { Device, SetDeviceAccessReq } from '../../sdk/devices_pb';
 import { User } from '../../sdk/users_pb';
-import { accessRank, deviceAccess, errorMessage, lastSeen } from '../../Util';
+import { accessRank, deviceAccess, errorMessage, formatBytes, lastSeen } from '../../Util';
 import { useLoaded } from '../../hooks';
-import numeral from 'numeral';
 import { Loading } from '../../components/Loading';
 import { Error } from '../../components/Error';
 
@@ -625,7 +624,7 @@ export const AllDevices = observer(function AllDevices() {
                 <TableCell>{device.address}</TableCell>
                 <TableCell>{device.endpoint}</TableCell>
                 <TableCell>
-                  {numeral(device.transmitBytes).format('0b')} / {numeral(device.receiveBytes).format('0b')}
+                  {formatBytes(device.transmitBytes)} / {formatBytes(device.receiveBytes)}
                 </TableCell>
                 <TableCell>{lastSeen(device.lastHandshakeTime)}</TableCell>
                 <TableCell>{device.routes?.length ? device.routes.join(', ') : '-'}</TableCell>

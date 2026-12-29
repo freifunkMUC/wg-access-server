@@ -69,6 +69,18 @@ export function accessRank(device: { disabled?: boolean; expiresAt?: timestamp_p
   return access.blocked ? 2 : 1;
 }
 
+const byteUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
+
+// formatBytes writes an amount of traffic in the largest unit that fits, in
+// steps of 1000 and rounded to a whole number: 1500 is "2KB".
+export function formatBytes(bytes: number): string {
+  let power = 0;
+  while (power < byteUnits.length - 1 && bytes >= 1000 ** (power + 1)) {
+    power++;
+  }
+  return Math.round(bytes / 1000 ** power) + byteUnits[power];
+}
+
 export interface DownloadOpts {
   filename: string;
   content: string;
