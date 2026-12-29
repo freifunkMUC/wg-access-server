@@ -1,3 +1,5 @@
+import { create } from '@bufbuild/protobuf';
+import { TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { createClient } from '@connectrpc/connect';
 import { createGrpcWebTransport } from '@connectrpc/connect-web';
 import { Devices } from './sdk/devices_pb';
@@ -15,7 +17,7 @@ export const grpc = {
   users: createClient(Users, transport),
   devices: new Devices(backend),
   sessions: createClient(Sessions, transport),
-  tokens: new Tokens(backend),
+  tokens: createClient(Tokens, transport),
 };
 
 // https://github.com/SafetyCulture/grpc-web-devtools
@@ -27,7 +29,7 @@ declare global {
 
 const devtools = window.__GRPCWEB_DEVTOOLS__;
 if (devtools) {
-  devtools([grpc.devices, grpc.tokens]);
+  devtools([grpc.devices]);
 }
 
 // utils
@@ -42,8 +44,5 @@ export function toDate(timestamp: Timestamp): Date {
 }
 
 export function dateToTimestamp(date: Date) {
-  return {
-    seconds: Math.round(date.getTime() / 1000),
-    nanos: 0,
-  };
+  return create(TimestampSchema, { seconds: BigInt(Math.round(date.getTime() / 1000)) });
 }

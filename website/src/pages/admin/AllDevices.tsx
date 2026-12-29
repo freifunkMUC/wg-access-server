@@ -872,7 +872,8 @@ export function ExpiryDialog({ device, onClose, onSubmit }: ExpiryDialogProps) {
     if (!at) {
       return;
     }
-    onSubmit({ expiresAt: dateToTimestamp(at) }, `${device.name} may connect until ${at.toLocaleString()}`);
+    const expiresAt = { seconds: Number(dateToTimestamp(at).seconds), nanos: 0 };
+    onSubmit({ expiresAt }, `${device.name} may connect until ${at.toLocaleString()}`);
   };
 
   return (
