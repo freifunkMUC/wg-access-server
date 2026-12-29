@@ -20,8 +20,8 @@ github.com/coreos/go-oidc/v3 v3.22.0 h1:y8M77qLxyngarwgF2GyM8BNksxlcvofh5o/47cZN
 github.com/coreos/go-oidc/v3 v3.22.0/go.mod h1:hXahH/nlbP1Mi2E5FvVsIQVa6ZM2UlLSDizduhbtoDw=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/freifunkMUC/pg-events v0.6.2 h1:6o4fwQ7l2coEXsEAtBbLQcD9iQUqqEzOhfttYqE4loI=
-github.com/freifunkMUC/pg-events v0.6.2/go.mod h1:5zxGIj75m9HO2iJo/GA8alB0jXroxTFQDGm2S/9caA4=
+github.com/freifunkMUC/pg-events v0.7.0 h1:EfKB9lYTNsir2sx6TLjXAYZkyjOutkXvsBC4gXrIKOA=
+github.com/freifunkMUC/pg-events v0.7.0/go.mod h1:5zxGIj75m9HO2iJo/GA8alB0jXroxTFQDGm2S/9caA4=
 github.com/freifunkMUC/wg-embed v0.13.0 h1:JJ32cgzMl39Jy7GJVqM5a2cm+PhFIb4ZM+YoUxG5WCw=
 github.com/freifunkMUC/wg-embed v0.13.0/go.mod h1:HTPlHa4NzUpFBZ4ky77E95OVuf6NbtzhIHSmD6QF640=
 github.com/fxamacker/cbor/v2 v2.10.0 h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6uWE=

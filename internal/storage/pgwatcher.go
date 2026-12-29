@@ -102,8 +102,8 @@ func attachUpdateTrigger(db *sql.DB, table string) error {
 	}
 	statement := fmt.Sprintf(
 		"CREATE TRIGGER %s AFTER UPDATE OF name, disabled, expires_at, routes, public_key, preshared_key "+
-			"ON %s FOR EACH ROW EXECUTE PROCEDURE pgevents_notify_event('norow')",
-		trigger, table)
+			"ON %s FOR EACH ROW EXECUTE FUNCTION %s('norow')",
+		trigger, table, pgevents.NotifyFunction)
 	if _, err := db.Exec(statement); err != nil {
 		return fmt.Errorf("failed to create the update trigger on %s: %w", table, err)
 	}
