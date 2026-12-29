@@ -82,3 +82,44 @@ func TestDNSAuth_Lookup(t *testing.T) {
 		}
 	})
 }
+
+// Two users whose names differ only in case would share one owner label.
+// Which of their devices a name then led to was decided by the order of a
+// map - so a user could get a name of another one to point at a device of
+// their own. Neither of them is in the zone; everybody else is.
+func TestPushZoneLeavesOutOwnersThatDifferOnlyInCase(t *testing.T) {
+	auth := &DNSAuth{Domain: "vpn.example.test.", zoneLock: new(sync.RWMutex)}
+	lookup := func(name string) *dns.Msg {
+		query := new(dns.Msg)
+		query.SetQuestion(name, dns.TypeA)
+		reply, err := auth.Lookup(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+
+	for i := 0; i < 50; i++ {
+		auth.PushZone(Zone{
+			{Owner: "karl", Name: "nas"}:     {netip.MustParseAddr("10.44.0.2")},
+			{Owner: "Karl", Name: "nas"}:     {netip.MustParseAddr("10.44.0.66")},
+			{Owner: "Karl", Name: "printer"}: {netip.MustParseAddr("10.44.0.67")},
+			{Owner: "alice", Name: "Laptop"}: {netip.MustParseAddr("10.44.0.7")},
+			{Owner: "alice", Name: "phone"}:  {netip.MustParseAddr("10.44.0.8")},
+		})
+		for _, name := range []string{"nas.karl.vpn.example.test.", "nas.Karl.vpn.example.test.", "printer.karl.vpn.example.test."} {
+			if reply := lookup(name); len(reply.Answer) != 0 || reply.Rcode != dns.RcodeNameError {
+				t.Fatalf("%s is answered with %v although two users share the owner name", name, reply.Answer)
+			}
+		}
+		if reply := lookup("laptop.alice.vpn.example.test."); len(reply.Answer) != 1 {
+			t.Fatal("a user nobody shares a name with lost a device name")
+		}
+	}
+
+	// once only one of them is left, the names are back
+	auth.PushZone(Zone{{Owner: "Karl", Name: "nas"}: {netip.MustParseAddr("10.44.0.66")}})
+	if reply := lookup("nas.karl.vpn.example.test."); len(reply.Answer) != 1 {
+		t.Error("the remaining user's device has no name")
+	}
+}
