@@ -81,9 +81,12 @@ func nftablesRuleset(options ForwardingOptions) (string, error) {
 				for _, network := range policy.AllowedIPs {
 					forward = append(forward, fmt.Sprintf("%s saddr @%s %s daddr %s accept", ip, set, ip, network))
 				}
+				// Without NAT the answers come back to the members' own
+				// addresses. Only answers: a client whose address lies in
+				// the network must not open connections to the members.
 				if !f.nat {
 					for _, network := range policy.AllowedIPs {
-						forward = append(forward, fmt.Sprintf("%s saddr %s %s daddr @%s accept", ip, network, ip, set))
+						forward = append(forward, fmt.Sprintf("%s saddr %s %s daddr @%s ct state established,related accept", ip, network, ip, set))
 					}
 				}
 			}
@@ -101,10 +104,11 @@ func nftablesRuleset(options ForwardingOptions) (string, error) {
 		for _, network := range f.destinations() {
 			forward = append(forward, fmt.Sprintf("%s saddr %s %s daddr %s accept", ip, clients, ip, network))
 		}
-		// without NAT, the answers come back to the clients' own addresses
+		// without NAT, the answers come back to the clients' own addresses -
+		// answers only, as an allowed network may contain clients
 		if !f.nat {
 			for _, network := range f.allowed {
-				forward = append(forward, fmt.Sprintf("%s saddr %s %s daddr %s accept", ip, network, ip, clients))
+				forward = append(forward, fmt.Sprintf("%s saddr %s %s daddr %s ct state established,related accept", ip, network, ip, clients))
 			}
 		}
 		// and reject everything else the clients send
