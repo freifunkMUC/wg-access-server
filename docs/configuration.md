@@ -159,7 +159,8 @@ policy.
 The rules are rebuilt when a device is added, changed or removed, and when somebody signs in, since
 that is when their policies can change. On Postgres every replica hears about both. A device that
 may not connect - blocked, or past its expiry - is in no set: it has no peer, so nothing can come
-from its address.
+from its address. The networks behind such a device are not routed and not accepted as destinations
+either, until it may connect again.
 
 ## Firewall
 
@@ -196,6 +197,26 @@ server that is killed leaves the interface and the rules in place; the next star
 Accepting a packet only ends the chain it is in. Another firewall on the host - firewalld, ufw,
 Docker's own rules - can still drop what wg-access-server accepts, with either backend. If clients
 can connect but reach nothing, look there.
+
+With NAT off (`vpn.nat44: false`, `vpn.nat66: false`), the answers to the clients are let through by
+their connection state, so the `nftables` backend needs the kernel's connection tracking (`nft_ct`)
+then - as it does whenever a device has a network behind it.
+
+What the rules do not cover:
+
+- **The host itself.** The rules are about what the server forwards. Whatever listens on the host or
+  in the container - the web interface, and the DNS proxy on the server's VPN addresses - is
+  reachable for every client whatever `vpn.allowedIPs` or a policy says, and the DNS proxy also for
+  a machine outside the VPN that sends its packets for the VPN address to the server, which a host
+  in the same network can do. Linux accepts a packet for any of its addresses on any interface.
+  Restricting that is up to the host's own input rules.
+- **Connections that are already open.** A rule decides about the packets a client sends. When a
+  policy is tightened, the client's side of an open connection stops at once, but what the other
+  side still sends - a stream over UDP, for one - keeps arriving until the kernel's connection
+  tracking forgets the connection; a connection opened from a network behind a device goes on in
+  both directions. The same state outlives a device: an address that is handed out again shortly
+  after its device was deleted can still receive the end of the previous owner's connections.
+  Where that matters, restart the connections' other end or flush the state with `conntrack -D`.
 
 ## Lifecycle commands
 
