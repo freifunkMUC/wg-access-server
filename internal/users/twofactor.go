@@ -314,13 +314,30 @@ func (t *TwoFactor) Disable(subject string, password string) error {
 // Reset takes the second factor away without a password, for an admin helping
 // somebody whose phone is gone. Their password alone signs them in again, so
 // it is as much trust as handing out a password.
+//
+// All of it goes: the authenticator app and every passkey. A passkey left
+// behind would still be asked for, and the device that is gone - lost, or
+// taken - is where it is.
 func (t *TwoFactor) Reset(subject string) error {
 	user, err := t.storage.GetUser(subject)
 	if err != nil || user == nil {
 		return ErrNoPasswordHere
 	}
-	if !user.TwoFactorEnabled() && user.TotpSecret == "" {
+
+	var passkeys []*storage.Passkey
+	if t.passkeys != nil {
+		if passkeys, err = t.passkeys.List(subject); err != nil {
+			return fmt.Errorf("failed to read the passkeys: %w", err)
+		}
+	}
+	if !user.TwoFactorEnabled() && user.TotpSecret == "" && len(passkeys) == 0 {
 		return ErrNoTwoFactor
+	}
+
+	for _, passkey := range passkeys {
+		if err := t.passkeys.Delete(subject, passkey.ID); err != nil && !errors.Is(err, ErrNoPasskey) {
+			return err
+		}
 	}
 	return t.clear(subject)
 }

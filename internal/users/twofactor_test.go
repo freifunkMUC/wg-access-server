@@ -497,3 +497,44 @@ func TestTheDifferenceBetweenPasswordsAndRecoveryCodes(t *testing.T) {
 		t.Error("recovery codes are bcrypt hashed, which makes checking them slow")
 	}
 }
+
+func addPasskey(t *testing.T, s storage.Storage, owner string, id string) {
+	t.Helper()
+	if err := s.AddPasskey(&storage.Passkey{ID: id, Owner: owner, Name: id, Data: []byte("{}"), CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An admin resets the second factor of somebody whose phone is gone. The
+// passkey on that phone stayed, was still asked for at the next sign-in, and
+// still worked for whoever holds the phone.
+func TestResetRemovesThePasskeysAsWell(t *testing.T) {
+	tf, s := twoFactor(t)
+	tf.UsePasskeys(NewPasskeys(s, RelyingPartyFromHost("vpn.example.com", true)))
+
+	enrol(t, tf, "alice")
+	addPasskey(t, s, "alice", "lost-phone")
+	addPasskey(t, s, "alice", "drawer-key")
+	if err := tf.Reset("alice"); err != nil {
+		t.Fatal(err)
+	}
+	if tf.Enabled("alice") {
+		t.Error("alice is still asked for a second factor after the reset")
+	}
+	if left, _ := s.ListPasskeys("alice"); len(left) != 0 {
+		t.Errorf("%d passkeys left after the reset", len(left))
+	}
+
+	// somebody with a passkey and no authenticator app could not be helped at all
+	addPasskey(t, s, "alice", "only-a-passkey")
+	if err := tf.Reset("alice"); err != nil {
+		t.Errorf("reset of an account with only a passkey: %v", err)
+	}
+	if tf.Enabled("alice") {
+		t.Error("the passkey survived the reset")
+	}
+
+	if err := tf.Reset("alice"); !errors.Is(err, ErrNoTwoFactor) {
+		t.Errorf("reset with nothing left: %v, want %v", err, ErrNoTwoFactor)
+	}
+}

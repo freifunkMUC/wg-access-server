@@ -166,3 +166,36 @@ func TestListAllDevicesNamesOwnersFromTheUsersTable(t *testing.T) {
 		}
 	}
 }
+
+// A passkey is a second factor too. Somebody with a passkey and no
+// authenticator app was listed as having none, so an admin was not offered to
+// reset it.
+func TestListUsersCountsAPasskeyAsASecondFactor(t *testing.T) {
+	s := storage.NewMemoryStorage()
+	if err := s.Open(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	for _, subject := range []string{"alice", "bob"} {
+		if err := s.SaveUser(&storage.User{Subject: subject, Name: subject, LastLogin: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AddPasskey(&storage.Passkey{ID: "one", Owner: "alice", Name: "A key", Data: []byte("{}"), CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+
+	listed, err := New(wgembed.NewNoOpInterface(), s, "10.44.0.0/24", "").ListUsers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range listed {
+		if want := user.Name == "alice"; user.TwoFactor != want {
+			t.Errorf("%s: second factor listed as %v, want %v", user.Name, user.TwoFactor, want)
+		}
+	}
+	if len(listed) != 2 {
+		t.Errorf("%d users listed, want 2", len(listed))
+	}
+}

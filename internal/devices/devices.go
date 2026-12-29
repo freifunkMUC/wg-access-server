@@ -855,6 +855,14 @@ func (d *DeviceManager) nextClientAddressLocked() (string, error) {
 	}
 }
 
+// hasPasskey says whether somebody registered a passkey, which is a second
+// factor as much as an authenticator app is. Not knowing counts as none here:
+// this only decides what the list of users shows.
+func (d *DeviceManager) hasPasskey(subject string) bool {
+	passkeys, err := d.storage.ListPasskeys(subject)
+	return err == nil && len(passkeys) > 0
+}
+
 // ListUsers returns everybody this server knows: whoever signed in since it
 // started remembering that, and whoever owns a device. The two overlap almost
 // always - the exceptions are somebody who signed in and has not added a
@@ -872,7 +880,7 @@ func (d *DeviceManager) ListUsers() ([]*User, error) {
 		listed := &User{
 			Name: user.Subject, DisplayName: user.Name,
 			Policies:      user.PolicyList(),
-			TwoFactor:     user.TwoFactorEnabled(),
+			TwoFactor:     user.TwoFactorEnabled() || d.hasPasskey(user.Subject),
 			AccessRevoked: user.Disabled,
 		}
 		// a user an admin disabled before they ever signed in has no login
