@@ -105,18 +105,22 @@ jobs:
     # only run when a real server is configured. Without this job they are
     # skipped everywhere and only ever tested by hand.
     #
-    # Both ends of what the documentation says is supported are tested, plus
-    # MariaDB, which it calls a compatible flavour of MySQL.
+    # Both ends of what is still supported upstream, as far as the databases
+    # have one: PostgreSQL from the oldest to the newest major, MySQL's older
+    # LTS, newest LTS and newest release, and MariaDB, which the documentation
+    # calls a compatible flavour of MySQL.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - postgres: postgres:13-alpine
-            mysql: mysql:8.0
-          - postgres: postgres:18-alpine
-            mysql: mysql:9
+          - postgres: postgres:15-alpine
+            mysql: mysql:8.4
           - postgres: postgres:17-alpine
             mysql: mariadb:11.4
+          - postgres: postgres:18-alpine
+            mysql: mysql:9.7
+          - postgres: postgres:19-alpine
+            mysql: mysql:26.10
     services:
       postgres:
         image: ${{ matrix.postgres }}

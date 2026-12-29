@@ -41,8 +41,8 @@ Example connection string:
 
 ### PostgreSQL
 
-This backend requires an external PostgreSQL database. CI tests against PostgreSQL 13, 17 and 18;
-other versions are not part of that test matrix.
+This backend requires an external PostgreSQL database. CI tests against PostgreSQL 15, 17, 18
+and 19. Versions older than 15 are no longer tested, as PostgreSQL itself no longer supports them.
 
 PostgreSQL supports deployments with multiple wg-access-server replicas and is the recommended
 backend for that setup. MySQL also supports multiple replicas.
@@ -82,9 +82,10 @@ devices at once does not read them once per device.
 
 ### MySQL
 
-This backend requires an external MySQL database to be deployed. Every release is tested against
-MySQL 8.0 and 9, and against MariaDB 11.4 - other flavours are expected to work, as wg-access-server
-talks to all of them through [this golang driver](https://github.com/go-sql-driver/mysql).
+This backend requires an external MySQL database to be deployed. CI tests against MySQL 8.4 LTS,
+9.7 LTS and 26.10, and against MariaDB 11.4 LTS. MySQL 8.0 is no longer tested, as MySQL itself no
+longer supports it. Other flavours are expected to work, as wg-access-server talks to all of them
+through [this golang driver](https://github.com/go-sql-driver/mysql).
 
 Example connection string:
 
