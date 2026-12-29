@@ -585,15 +585,23 @@ func setReplyEDNS(reply, query *dns.Msg) {
 	reply.SetEdns0(upstreamUDPSize, wantsDNSSEC(query))
 }
 
+// truncateIfRequired fits the reply to what the client can take and
+// compresses its names, as resolvers do: without that a reply is several
+// times the size it arrived in.
+//
+// Over UDP the limit is what the client offered, and never more than the
+// proxy offers itself: a larger packet would be fragmented inside the
+// tunnel. Whoever is cut short asks again over TCP.
 func truncateIfRequired(response *dns.Msg, original *dns.Msg, transport string) {
 	size := dns.MinMsgSize
 	if transport == "tcp" {
 		size = dns.MaxMsgSize
 	} else if opt := original.IsEdns0(); opt != nil {
-		size = int(opt.UDPSize())
+		size = min(int(opt.UDPSize()), upstreamUDPSize)
 	}
 	logrus.Debugf("truncating to %d", size)
 	response.Truncate(size)
+	response.Compress = true
 }
 
 // withoutOPT returns the records without OPT records, in a slice of its own.

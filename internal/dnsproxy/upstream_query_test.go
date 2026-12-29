@@ -4,6 +4,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/miekg/dns"
 )
@@ -308,5 +309,78 @@ func TestLookupRefusesAnAnswerThatIsNoResponse(t *testing.T) {
 	query.SetQuestion("www.example.test.", dns.TypeA)
 	if _, err := proxy.Lookup(upstreamQuery(query)); err == nil {
 		t.Fatal("a message that is no response was accepted as the answer")
+	}
+}
+
+// manyAddresses answers with count address records for the name.
+func manyAddresses(count int) func(query *dns.Msg) *dns.Msg {
+	return func(query *dns.Msg) *dns.Msg {
+		response := new(dns.Msg)
+		response.SetReply(query)
+		response.Compress = true
+		for i := 0; i < count; i++ {
+			response.Answer = append(response.Answer, &dns.A{
+				Hdr: dns.RR_Header{Name: query.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
+				A:   net.IPv4(192, 0, 2, byte(i)),
+			})
+		}
+		return response
+	}
+}
+
+// A reply goes out with its names compressed, as it came in. Uncompressed,
+// every record repeats the name, and a reply that fitted into a packet at
+// the resolver would be cut short on the way to the client.
+func TestRepliesAreCompressed(t *testing.T) {
+	upstream := newRecordingUpstream(t, manyAddresses(40))
+	proxy := newTestProxy(t, upstream.addr)
+
+	query := new(dns.Msg)
+	query.SetQuestion("a-name-of-some-length.with-several-labels.example.test.", dns.TypeA)
+	query.SetEdns0(4096, false)
+
+	for _, source := range []string{"upstream", "cache"} {
+		reply := serve(t, proxy, query)
+		packed, err := reply.Pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply.Truncated || len(reply.Answer) != 40 {
+			t.Errorf("from the %s: %d of 40 records, truncated %v", source, len(reply.Answer), reply.Truncated)
+		}
+		// 40 records of 16 bytes and the question; uncompressed about 2800
+		if len(packed) > 800 {
+			t.Errorf("from the %s: the reply takes %d bytes, it is not compressed", source, len(packed))
+		}
+	}
+}
+
+// Over UDP a reply is never larger than what the proxy itself offers, also
+// for a client that offers more: the larger packet would be fragmented
+// inside the tunnel. The client is told to ask again over TCP.
+func TestUDPRepliesStayBelowTheProxysOwnSize(t *testing.T) {
+	const name = "large.example.test."
+	upstream := newTXTUpstream(t, map[string][]string{name: txtChunks(3000)})
+	proxy := newTestProxy(t, upstream)
+	proxy.udpClient.Timeout = 2 * time.Second
+	proxy.tcpClient.Timeout = 2 * time.Second
+
+	query := new(dns.Msg)
+	query.SetQuestion(name, dns.TypeTXT)
+	query.SetEdns0(4096, false)
+
+	reply := serve(t, proxy, query)
+	packed, err := reply.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(packed) > upstreamUDPSize || !reply.Truncated {
+		t.Errorf("the reply over UDP takes %d bytes, truncated %v; want at most %d and truncated", len(packed), reply.Truncated, upstreamUDPSize)
+	}
+
+	recorder := &clientRecorder{addr: &net.TCPAddr{IP: net.ParseIP("10.44.0.2"), Port: 40000}}
+	proxy.ServeDNS(recorder, query)
+	if recorder.msg == nil || recorder.msg.Truncated || len(recorder.msg.Answer) != 1 {
+		t.Errorf("over TCP the whole answer is expected: %v", recorder.msg)
 	}
 }
