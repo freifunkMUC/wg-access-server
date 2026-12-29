@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sirupsen/logrus"
+
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
 )
 
@@ -70,19 +72,39 @@ func NewTwoFactor(s storage.UserStorage, passwords *Passwords, issuer string) *T
 
 // Enabled says whether this person is asked for a second factor when they
 // sign in - a code from their app, or a passkey.
+//
+// When the storage cannot say, the answer is yes. A password would otherwise
+// be the whole sign-in for as long as the database does not answer, for
+// somebody who set a second factor up so that it never is. Nobody signs in
+// with a second factor that cannot be read either, so this only costs the
+// people without one a sign-in during the failure.
 func (t *TwoFactor) Enabled(subject string) bool {
-	if t.passkeys != nil && t.passkeys.Has(subject) {
-		return true
+	if t.passkeys != nil {
+		passkeys, err := t.passkeys.List(subject)
+		if err != nil {
+			logrus.Warn(fmt.Errorf("failed to read the passkeys of %q, asking for a second factor: %w", subject, err))
+			return true
+		}
+		if len(passkeys) > 0 {
+			return true
+		}
 	}
 	return t.CodesEnabled(subject)
 }
 
 // CodesEnabled is the narrower question: whether they have an authenticator
 // app set up. The UI asks it to know what to offer, and the sign-in asks it
-// to know whether a code field is worth showing.
+// to know whether a code field is worth showing. It answers yes when the
+// storage cannot say, for the reason Enabled does.
 func (t *TwoFactor) CodesEnabled(subject string) bool {
 	user, err := t.storage.GetUser(subject)
-	if err != nil || user == nil {
+	switch {
+	case errors.Is(err, storage.ErrUserNotFound):
+		return false
+	case err != nil:
+		logrus.Warn(fmt.Errorf("failed to read the second factor of %q, asking for a code: %w", subject, err))
+		return true
+	case user == nil:
 		return false
 	}
 	return user.TwoFactorEnabled()

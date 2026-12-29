@@ -339,6 +339,10 @@ phones and servers rarely agree on the second.
   and it is recorded as `user.two_factor_reset`. It ends every session of that person and revokes
   their API tokens, and it needs the admin's web session: an API token, even an admin's, cannot do it.
 
+When the storage cannot be read at the moment of a sign-in, a second factor is asked for anyway:
+the password alone must not be enough just because the database did not answer. Until it does,
+nobody signs in with a password.
+
 The password step and the code step are two requests. Between them the browser holds a cookie that
 says whose password was right and expires after five minutes; it is not a login, and nothing reads
 an identity out of it. A code posted without that step sends the browser back to the sign-in page.
