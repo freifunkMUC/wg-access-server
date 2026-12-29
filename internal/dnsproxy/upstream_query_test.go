@@ -358,7 +358,7 @@ func TestRepliesAreCompressed(t *testing.T) {
 // Over UDP a reply is never larger than what the proxy itself offers, also
 // for a client that offers more: the larger packet would be fragmented
 // inside the tunnel. The client is told to ask again over TCP.
-func TestUDPRepliesStayBelowTheProxysOwnSize(t *testing.T) {
+func TestUDPRepliesStayBelowTheSizeOfTheProxy(t *testing.T) {
 	const name = "large.example.test."
 	upstream := newTXTUpstream(t, map[string][]string{name: txtChunks(3000)})
 	proxy := newTestProxy(t, upstream)
