@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -106,21 +108,41 @@ func NewSqlStorage(u *url.URL) *SQLStorage {
 	}
 }
 
+// pgKeyword is what a parameter of a connection string may be called.
+var pgKeyword = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 func pgconn(u *url.URL) string {
 	password, _ := u.User.Password()
-	decodedQuery, err := url.QueryUnescape(u.RawQuery)
-	if err != nil {
-		logrus.Warnf("failed to unescape connection string query parameters - they will be ignored")
-		decodedQuery = ""
+	parts := []string{
+		"host=" + pgQuote(u.Hostname()),
+		"port=" + pgQuote(u.Port()),
+		"user=" + pgQuote(u.User.Username()),
+		"password=" + pgQuote(password),
+		"dbname=" + pgQuote(strings.TrimLeft(u.Path, "/")),
 	}
-	return fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s %s",
-		pgQuote(u.Hostname()),
-		pgQuote(u.Port()),
-		pgQuote(u.User.Username()),
-		pgQuote(password),
-		pgQuote(strings.TrimLeft(u.Path, "/")),
-		decodedQuery,
-	)
+
+	// Each parameter of the URI on its own, and quoted. Unescaping the query
+	// as a whole left the "&" in place, so everything after the first
+	// parameter became part of its value - an sslmode named second was not
+	// set at all, and the server's certificate went unchecked.
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		logrus.Warnf("failed to read the parameters of the storage connection string - what could not be read is ignored")
+	}
+	keys := make([]string, 0, len(query))
+	for key := range query {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if !pgKeyword.MatchString(key) {
+			logrus.Warnf("ignoring a parameter of the storage connection string whose name is not one")
+			continue
+		}
+		values := query[key]
+		parts = append(parts, key+"="+pgQuote(values[len(values)-1]))
+	}
+	return strings.Join(parts, " ")
 }
 
 // pgQuote quotes a value of a keyword/value connection string. Unquoted, a
