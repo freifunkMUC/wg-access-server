@@ -267,6 +267,24 @@ func userTable(db *gorm.DB) (string, error) {
 	return stmt.Schema.Table, nil
 }
 
+// matched returns how many rows an UPDATE found, for the callers that tell
+// "written" from "not there" by it. MySQL reports the rows a statement
+// changed, not the ones it matched: writing a value over itself reports none
+// although the row is there, and was taken for a row that is missing. So when
+// MySQL reports none, the rows are counted. A count that fails counts as
+// none; the caller then reports the row as missing, which is an error too.
+func (s *SQLStorage) matched(q *gorm.DB, model interface{}, where string, args ...interface{}) int64 {
+	if q.RowsAffected != 0 || s.sqlType != "mysql" {
+		return q.RowsAffected
+	}
+	var found int64
+	if err := s.db.Model(model).Where(where, args...).Count(&found).Error; err != nil {
+		logrus.Warn(fmt.Errorf("failed to look for a row that an update did not change: %w", err))
+		return 0
+	}
+	return found
+}
+
 // sqlDB returns the underlying database handle, for the things gorm does not
 // do itself: pinging and the session-level allocation lock.
 func (s *SQLStorage) sqlDB() (*sql.DB, error) {
@@ -385,7 +403,7 @@ func (s *SQLStorage) Rename(device *Device, newName string) (*Device, error) {
 	if q.Error != nil {
 		return nil, fmt.Errorf("failed to rename device: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Device{}, "owner = ? AND name = ?", device.Owner, device.Name) == 0 {
 		return nil, fmt.Errorf("device '%s' of user '%s' no longer exists", device.Name, device.Owner)
 	}
 
@@ -412,7 +430,7 @@ func (s *SQLStorage) SetAccess(device *Device, disabled bool, expiresAt *time.Ti
 	if q.Error != nil {
 		return nil, fmt.Errorf("failed to change the access of the device: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Device{}, "owner = ? AND name = ?", device.Owner, device.Name) == 0 {
 		return nil, fmt.Errorf("device '%s' of user '%s' no longer exists", device.Name, device.Owner)
 	}
 
@@ -439,7 +457,7 @@ func (s *SQLStorage) SetRoutes(device *Device, routes string) (*Device, error) {
 	if q.Error != nil {
 		return nil, fmt.Errorf("failed to change the routes of the device: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Device{}, "owner = ? AND name = ?", device.Owner, device.Name) == 0 {
 		return nil, fmt.Errorf("device '%s' of user '%s' no longer exists", device.Name, device.Owner)
 	}
 
@@ -513,7 +531,7 @@ func (s *SQLStorage) SetKeys(device *Device, publicKey string, presharedKey stri
 	if q.Error != nil {
 		return nil, fmt.Errorf("failed to change the keys of the device: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Device{}, "owner = ? AND name = ?", device.Owner, device.Name) == 0 {
 		return nil, fmt.Errorf("device '%s' of user '%s' no longer exists", device.Name, device.Owner)
 	}
 
@@ -640,7 +658,7 @@ func (s *SQLStorage) SetUserTOTP(subject string, state TOTPState) error {
 	if q.Error != nil {
 		return fmt.Errorf("failed to write the second factor of user '%s': %w", subject, q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &User{}, "subject = ?", subject) == 0 {
 		return fmt.Errorf("user '%s' does not exist", subject)
 	}
 	return nil
@@ -674,7 +692,7 @@ func (s *SQLStorage) SetUserPassword(subject string, hash string, from string) e
 	if q.Error != nil {
 		return fmt.Errorf("failed to write the password of user '%s': %w", subject, q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &User{}, "subject = ?", subject) == 0 {
 		return fmt.Errorf("user '%s' does not exist", subject)
 	}
 	return nil
