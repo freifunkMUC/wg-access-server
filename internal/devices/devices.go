@@ -960,6 +960,12 @@ func (d *DeviceManager) Ping() error {
 		return fmt.Errorf("failed to ping storage: %w", err)
 	}
 
+	return d.PingInterface()
+}
+
+// PingInterface checks the WireGuard interface alone. Unlike Ping it says
+// nothing about storage, which a restart of this server would not repair.
+func (d *DeviceManager) PingInterface() error {
 	if err := d.wg.Ping(); err != nil {
 		return fmt.Errorf("failed to ping WireGuard: %w", err)
 	}

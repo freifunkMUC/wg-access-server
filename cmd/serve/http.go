@@ -215,7 +215,8 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 	// headers and are not affected.
 	router.Use(http.NewCrossOriginProtection().Handler)
 
-	// Health check endpoint
+	// Health check endpoints; the more specific path has to come first
+	router.Path("/health/live").Handler(web.LiveEndpoint(deviceManager))
 	router.PathPrefix("/health").Handler(web.HealthEndpoint(deviceManager))
 
 	// The configured colours and logo, for the sign-in pages as well
