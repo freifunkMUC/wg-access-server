@@ -1,11 +1,13 @@
 package authconfig
 
 import (
+	"encoding/base64"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 )
 
 // Devices are stored under the subject, so it has to be there, and both
@@ -69,4 +71,20 @@ func TestOIDCCallbackChecksTheSubject(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Only the claim "sub" is the subject. A claim that differs from it in case
+// is somebody's own business and must neither stand in for it nor fail the
+// sign-in.
+func TestIDTokenSubjectIsTheClaimSub(t *testing.T) {
+	token := func(payload string) *oauth2.Token {
+		raw := "e30." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".signature"
+		return (&oauth2.Token{}).WithExtra(map[string]interface{}{"id_token": raw})
+	}
+
+	assert.NoError(t, checkIDTokenSubject(token(`{"sub":"alice","Sub":"bob"}`), "alice"))
+	assert.NoError(t, checkIDTokenSubject(token(`{"sub":"alice","SUB":7}`), "alice"))
+	assert.Error(t, checkIDTokenSubject(token(`{"sub":"bob","Sub":"alice"}`), "alice"))
+	assert.Error(t, checkIDTokenSubject(token(`{"Sub":"alice"}`), "alice"), "no claim 'sub' at all")
+	assert.Error(t, checkIDTokenSubject(token(`{"sub":7}`), "alice"))
 }

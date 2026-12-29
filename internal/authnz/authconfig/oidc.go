@@ -262,15 +262,18 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 				signInFailed(w, fmt.Errorf("unable to get UserInfo: %w", err))
 				return
 			}
-			if err := checkIDTokenSubject(oauth2Token, info.Subject); err != nil {
-				signInFailed(w, err)
-				return
-			}
 
 			// Dump the claims
 			err = info.Claims(&oidcClaims)
 			if err != nil {
 				signInFailed(w, fmt.Errorf("unable to unmarshal claims from UserInfo JSON: %w", err))
+				return
+			}
+			// The claim the identity is built from below, not info.Subject:
+			// a struct field also takes a key spelled "Sub".
+			userInfoSubject, _ := oidcClaims["sub"].(string)
+			if err := checkIDTokenSubject(oauth2Token, userInfoSubject); err != nil {
+				signInFailed(w, err)
 				return
 			}
 		} else {
@@ -380,13 +383,13 @@ func checkIDTokenSubject(token *oauth2.Token, subject string) error {
 	if err != nil {
 		return fmt.Errorf("unable to decode the ID token: %w", err)
 	}
-	var claims struct {
-		Subject string `json:"sub"`
-	}
+	// A map, so that only the key "sub" counts: a struct field would also
+	// take "Sub" or "SUB", whichever comes last.
+	claims := map[string]interface{}{}
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		return fmt.Errorf("unable to read the ID token: %w", err)
 	}
-	if claims.Subject != subject {
+	if tokenSubject, _ := claims["sub"].(string); tokenSubject != subject {
 		return errors.New("the UserInfo response and the ID token name different subjects")
 	}
 	return nil
