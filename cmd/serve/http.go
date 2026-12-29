@@ -296,7 +296,9 @@ func newRouter(conf *config.AppConfig, deviceManager *devices.DeviceManager, sto
 	// Static website
 	site.PathPrefix("/").Handler(web.Router())
 
-	return router, nil
+	// around the router rather than in it: the router answers some requests
+	// itself, before any of its middleware runs
+	return limitRequestBodies(router), nil
 }
 
 // listenAndServe serves the web UI until a signal arrives or a listener fails.
