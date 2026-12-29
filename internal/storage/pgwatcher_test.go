@@ -205,3 +205,43 @@ func TestPgWatcherNotificationsCarryNoDeviceRow(t *testing.T) {
 			"the notification does not say that the row is missing: %s", notification.Payload)
 	}
 }
+
+// Whoever may connect to the database can send a notification on the channel,
+// with any row in it, and no table privilege stands in the way. Such a
+// notification must not be taken for a device: it only makes the server read
+// the devices again, and what is not in the table is not found there.
+func TestPgWatcherTakesNoDeviceFromANotification(t *testing.T) {
+	uri := pgWatcherDatabase(t)
+	_, w := openPgStorageAt(t, uri)
+
+	var mu sync.Mutex
+	reported, resyncs := 0, 0
+	count := func(*Device) { mu.Lock(); reported++; mu.Unlock() }
+	w.OnAdd(count)
+	w.OnUpdate(count)
+	w.OnDelete(count)
+	w.OnReconnect(func() { mu.Lock(); resyncs++; mu.Unlock() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, uri)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close(context.Background()) }()
+
+	row := `{\"owner\":\"mallory\",\"name\":\"made-up\",\"public_key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"address\":\"10.77.0.9/32\"}`
+	for _, action := range []string{"INSERT", "UPDATE", "DELETE"} {
+		payload := fmt.Sprintf(`{"table":"devices","action":"%s","data":"%s"}`, action, row)
+		_, err = conn.Exec(ctx, `SELECT pg_notify('pgevents_event', $1)`, payload)
+		require.NoError(t, err)
+	}
+	// about a table this server does not watch: not its business
+	_, err = conn.Exec(ctx, `SELECT pg_notify('pgevents_event', '{"table":"something_else","action":"INSERT","data":"{}"}')`)
+	require.NoError(t, err)
+
+	eventually(t, "a resync per notification about the devices", func() bool { mu.Lock(); defer mu.Unlock(); return resyncs >= 3 })
+	time.Sleep(300 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Zero(t, reported, "a row from a notification was reported as a device")
+	require.Equal(t, 3, resyncs, "the notification about another table asked for a resync")
+}

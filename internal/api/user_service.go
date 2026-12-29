@@ -83,18 +83,21 @@ func (d *UserService) DeleteUser(ctx context.Context, request *connect.Request[p
 		}
 	}
 
-	// The ways in first: the tokens and the sessions are access, the devices
-	// are what it is for. The tokens are revoked even while tokens are
+	// The ways in first: the sessions and the tokens are access, the devices
+	// are what it is for. In this order, because each can make the next: a
+	// session makes tokens, and both add devices. What makes something is
+	// gone before the things it made are collected, so nothing is made
+	// behind the collection. The tokens are revoked even while tokens are
 	// disabled, so that enabling them again cannot bring back the tokens of a
 	// deleted user.
-	if d.Tokens != nil {
-		if _, err := d.Tokens.DeleteForOwner(req.Name); err != nil {
+	if d.Sessions != nil {
+		if _, err := d.Sessions.EndAllForOwner(req.Name); err != nil {
 			return nil, internalError(ctx, err, "failed to delete user")
 		}
 	}
 
-	if d.Sessions != nil {
-		if _, err := d.Sessions.EndAllForOwner(req.Name); err != nil {
+	if d.Tokens != nil {
+		if _, err := d.Tokens.DeleteForOwner(req.Name); err != nil {
 			return nil, internalError(ctx, err, "failed to delete user")
 		}
 	}
@@ -151,20 +154,21 @@ func (d *UserService) RevokeAccess(ctx context.Context, request *connect.Request
 		return nil, internalError(ctx, err, "failed to revoke the access of the user")
 	}
 
-	if d.Tokens != nil {
-		deleted, err := d.Tokens.DeleteForOwner(req.GetName())
-		if err != nil {
-			return nil, internalError(ctx, err, "failed to revoke the access of the user")
-		}
-		res.TokensDeleted = int32(deleted)
-	}
-
+	// the sessions before the tokens they can make, as in DeleteUser
 	if d.Sessions != nil {
 		ended, err := d.Sessions.EndAllForOwner(req.GetName())
 		if err != nil {
 			return nil, internalError(ctx, err, "failed to revoke the access of the user")
 		}
 		res.SessionsEnded = int32(ended)
+	}
+
+	if d.Tokens != nil {
+		deleted, err := d.Tokens.DeleteForOwner(req.GetName())
+		if err != nil {
+			return nil, internalError(ctx, err, "failed to revoke the access of the user")
+		}
+		res.TokensDeleted = int32(deleted)
 	}
 
 	blocked, err := d.DeviceManager.BlockDevicesForUser(req.GetName())

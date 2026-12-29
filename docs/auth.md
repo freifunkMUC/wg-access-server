@@ -405,6 +405,10 @@ That is what makes a session something the server can end:
   tokens (and, for a deletion, their devices). A revoked user is also refused at the next request of
   any session that somehow survives, and at sign-in. The admin user list marks them **Access revoked**
   until a block on one of their devices is lifted.
+- **A request that was already under way** when its session or token ended is refused as well. The API
+  asks again once it has read the request, and once more before it adds a device or hands out a token,
+  so nothing is created for somebody who was just signed out. Such a request gets `unauthenticated`
+  (HTTP 401), or `permission_denied` (403) when the access of the user was revoked.
 - It takes effect **everywhere at once**: a session is read from the storage on every request, so
   there is nothing to tell the other replicas.
 

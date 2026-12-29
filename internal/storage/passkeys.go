@@ -194,7 +194,7 @@ func (s *SQLStorage) UpdatePasskey(passkey *Passkey) error {
 	if q.Error != nil {
 		return fmt.Errorf("failed to write the passkey: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Passkey{}, "id = ? AND owner = ?", passkey.ID, passkey.Owner) == 0 {
 		return ErrPasskeyNotFound
 	}
 	return nil
@@ -209,7 +209,7 @@ func (s *SQLStorage) RenamePasskey(owner string, id string, name string) error {
 	if q.Error != nil {
 		return fmt.Errorf("failed to rename the passkey: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Passkey{}, "id = ? AND owner = ?", id, owner) == 0 {
 		return ErrPasskeyNotFound
 	}
 	return nil
@@ -253,7 +253,7 @@ func (s *SQLStorage) SetWebauthnChallenge(subject string, data string, until *ti
 	if q.Error != nil {
 		return fmt.Errorf("failed to write the webauthn challenge: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &User{}, "subject = ?", subject) == 0 {
 		return fmt.Errorf("user '%s' does not exist", subject)
 	}
 	return nil

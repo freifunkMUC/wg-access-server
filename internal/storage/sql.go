@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +64,15 @@ type SQLStorage struct {
 	sqlType          string
 	connectionString string
 	allocationMu     sync.Mutex
+	catchUp          catchUp
+}
+
+// OnReconnect registers what to do when changes may have been missed. Besides
+// what the watcher of the backend reports - a reconnect, an event without its
+// row - that is every catchUpInterval: see there.
+func (s *SQLStorage) OnReconnect(cb func()) {
+	s.Watcher.OnReconnect(cb)
+	s.catchUp.add(cb)
 }
 
 func NewSqlStorage(u *url.URL) *SQLStorage {
@@ -97,21 +108,41 @@ func NewSqlStorage(u *url.URL) *SQLStorage {
 	}
 }
 
+// pgKeyword is what a parameter of a connection string may be called.
+var pgKeyword = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 func pgconn(u *url.URL) string {
 	password, _ := u.User.Password()
-	decodedQuery, err := url.QueryUnescape(u.RawQuery)
-	if err != nil {
-		logrus.Warnf("failed to unescape connection string query parameters - they will be ignored")
-		decodedQuery = ""
+	parts := []string{
+		"host=" + pgQuote(u.Hostname()),
+		"port=" + pgQuote(u.Port()),
+		"user=" + pgQuote(u.User.Username()),
+		"password=" + pgQuote(password),
+		"dbname=" + pgQuote(strings.TrimLeft(u.Path, "/")),
 	}
-	return fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s %s",
-		pgQuote(u.Hostname()),
-		pgQuote(u.Port()),
-		pgQuote(u.User.Username()),
-		pgQuote(password),
-		pgQuote(strings.TrimLeft(u.Path, "/")),
-		decodedQuery,
-	)
+
+	// Each parameter of the URI on its own, and quoted. Unescaping the query
+	// as a whole left the "&" in place, so everything after the first
+	// parameter became part of its value - an sslmode named second was not
+	// set at all, and the server's certificate went unchecked.
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		logrus.Warnf("failed to read the parameters of the storage connection string - what could not be read is ignored")
+	}
+	keys := make([]string, 0, len(query))
+	for key := range query {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if !pgKeyword.MatchString(key) {
+			logrus.Warnf("ignoring a parameter of the storage connection string whose name is not one")
+			continue
+		}
+		values := query[key]
+		parts = append(parts, key+"="+pgQuote(values[len(values)-1]))
+	}
+	return strings.Join(parts, " ")
 }
 
 // pgQuote quotes a value of a keyword/value connection string. Unquoted, a
@@ -200,7 +231,7 @@ func (s *SQLStorage) Open() error {
 	// so replicas starting at the same time take turns. Replacing a trigger
 	// is a DROP and a CREATE: two replicas doing that at once can fail with
 	// "trigger already exists" or deadlock each other.
-	return s.withSchemaLock(func() error {
+	err = s.withSchemaLock(func() error {
 		// See migrations.go. The error matters: a failed migration used to
 		// be swallowed here, which is how MySQL ended up without the unique
 		// index on public_key for years.
@@ -209,6 +240,11 @@ func (s *SQLStorage) Open() error {
 		}
 		return s.attachWatcher(db, sqlDB, table)
 	})
+	if err != nil {
+		return err
+	}
+	s.catchUp.start()
+	return nil
 }
 
 // attachWatcher sets up how this replica learns about device changes.
@@ -253,6 +289,24 @@ func userTable(db *gorm.DB) (string, error) {
 	return stmt.Schema.Table, nil
 }
 
+// matched returns how many rows an UPDATE found, for the callers that tell
+// "written" from "not there" by it. MySQL reports the rows a statement
+// changed, not the ones it matched: writing a value over itself reports none
+// although the row is there, and was taken for a row that is missing. So when
+// MySQL reports none, the rows are counted. A count that fails counts as
+// none; the caller then reports the row as missing, which is an error too.
+func (s *SQLStorage) matched(q *gorm.DB, model interface{}, where string, args ...interface{}) int64 {
+	if q.RowsAffected != 0 || s.sqlType != "mysql" {
+		return q.RowsAffected
+	}
+	var found int64
+	if err := s.db.Model(model).Where(where, args...).Count(&found).Error; err != nil {
+		logrus.Warn(fmt.Errorf("failed to look for a row that an update did not change: %w", err))
+		return 0
+	}
+	return found
+}
+
 // sqlDB returns the underlying database handle, for the things gorm does not
 // do itself: pinging and the session-level allocation lock.
 func (s *SQLStorage) sqlDB() (*sql.DB, error) {
@@ -263,6 +317,7 @@ func (s *SQLStorage) sqlDB() (*sql.DB, error) {
 }
 
 func (s *SQLStorage) Close() error {
+	s.catchUp.stopReminders()
 	if s.db == nil {
 		return nil
 	}
@@ -370,7 +425,7 @@ func (s *SQLStorage) Rename(device *Device, newName string) (*Device, error) {
 	if q.Error != nil {
 		return nil, fmt.Errorf("failed to rename device: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Device{}, "owner = ? AND name = ?", device.Owner, device.Name) == 0 {
 		return nil, fmt.Errorf("device '%s' of user '%s' no longer exists", device.Name, device.Owner)
 	}
 
@@ -397,7 +452,7 @@ func (s *SQLStorage) SetAccess(device *Device, disabled bool, expiresAt *time.Ti
 	if q.Error != nil {
 		return nil, fmt.Errorf("failed to change the access of the device: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Device{}, "owner = ? AND name = ?", device.Owner, device.Name) == 0 {
 		return nil, fmt.Errorf("device '%s' of user '%s' no longer exists", device.Name, device.Owner)
 	}
 
@@ -424,7 +479,7 @@ func (s *SQLStorage) SetRoutes(device *Device, routes string) (*Device, error) {
 	if q.Error != nil {
 		return nil, fmt.Errorf("failed to change the routes of the device: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Device{}, "owner = ? AND name = ?", device.Owner, device.Name) == 0 {
 		return nil, fmt.Errorf("device '%s' of user '%s' no longer exists", device.Name, device.Owner)
 	}
 
@@ -465,6 +520,9 @@ func (s *SQLStorage) List(username string) ([]*Device, error) {
 func (s *SQLStorage) Get(owner string, name string) (*Device, error) {
 	device := &Device{}
 	if err := s.db.Where("owner = ? AND name = ?", owner, name).First(&device).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrDeviceNotFound
+		}
 		return nil, fmt.Errorf("failed to read device: %w", err)
 	}
 	return device, nil
@@ -498,7 +556,7 @@ func (s *SQLStorage) SetKeys(device *Device, publicKey string, presharedKey stri
 	if q.Error != nil {
 		return nil, fmt.Errorf("failed to change the keys of the device: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Device{}, "owner = ? AND name = ?", device.Owner, device.Name) == 0 {
 		return nil, fmt.Errorf("device '%s' of user '%s' no longer exists", device.Name, device.Owner)
 	}
 
@@ -533,8 +591,14 @@ func (s *SQLStorage) DeleteForOwner(owner string) ([]*Device, error) {
 		// loop would reuse one statement, and gorm would keep adding each
 		// device's primary key to the same WHERE until it matches nothing.
 		for _, device := range deleted {
-			if err := tx.Set(silentSetting, true).Delete(device).Error; err != nil {
-				return fmt.Errorf("failed to delete device '%s': %w", device.Name, err)
+			q := tx.Set(silentSetting, true).Delete(device)
+			if q.Error != nil {
+				return fmt.Errorf("failed to delete device '%s': %w", device.Name, q.Error)
+			}
+			// Renamed since it was listed: it is still there under its new
+			// name, and reporting it as deleted would be wrong.
+			if q.RowsAffected == 0 {
+				return fmt.Errorf("device '%s' of user '%s' changed while the devices were deleted - none was", device.Name, device.Owner)
 			}
 		}
 		return nil
@@ -558,7 +622,10 @@ func (s *SQLStorage) BlockForOwner(owner string) ([]*Device, error) {
 	var blocked []*Device
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("owner = ? AND disabled = ?", owner, false).Find(&blocked).Error; err != nil {
+		// Not "disabled = false": a row written by a version that did not
+		// know the column has NULL there, which reads as "not disabled" and
+		// equals nothing. Such a device would have stayed connected.
+		if err := tx.Where("owner = ? AND disabled IS NOT TRUE", owner).Find(&blocked).Error; err != nil {
 			return fmt.Errorf("failed to list the devices of the user: %w", err)
 		}
 
@@ -568,6 +635,10 @@ func (s *SQLStorage) BlockForOwner(owner string) ([]*Device, error) {
 				UpdateColumns(map[string]interface{}{"disabled": true})
 			if q.Error != nil {
 				return fmt.Errorf("failed to block device '%s': %w", device.Name, q.Error)
+			}
+			// as in DeleteForOwner: a device that moved is not blocked
+			if q.RowsAffected == 0 {
+				return fmt.Errorf("device '%s' of user '%s' changed while the devices were blocked - none was", device.Name, device.Owner)
 			}
 		}
 		return nil
@@ -615,7 +686,7 @@ func (s *SQLStorage) SetUserTOTP(subject string, state TOTPState) error {
 	if q.Error != nil {
 		return fmt.Errorf("failed to write the second factor of user '%s': %w", subject, q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &User{}, "subject = ?", subject) == 0 {
 		return fmt.Errorf("user '%s' does not exist", subject)
 	}
 	return nil
@@ -674,7 +745,7 @@ func (s *SQLStorage) SetUserPassword(subject string, hash string, from string) e
 	if q.Error != nil {
 		return fmt.Errorf("failed to write the password of user '%s': %w", subject, q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &User{}, "subject = ?", subject) == 0 {
 		return fmt.Errorf("user '%s' does not exist", subject)
 	}
 	return nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"connectrpc.com/connect"
@@ -14,12 +15,16 @@ import (
 	"github.com/freifunkMUC/wg-access-server/internal/audit"
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
+	"github.com/freifunkMUC/wg-access-server/internal/traces"
 	"github.com/freifunkMUC/wg-access-server/proto/proto"
 )
 
 type TokenService struct {
 	Tokens  *apitokens.Manager
 	Enabled bool
+	// StillAllowed asks again whether whoever sent a request may still send
+	// it. Nil asks nothing.
+	StillAllowed func(ctx context.Context) error
 }
 
 func (s *TokenService) CreateToken(ctx context.Context, request *connect.Request[proto.CreateTokenReq]) (*connect.Response[proto.CreateTokenRes], error) {
@@ -47,6 +52,20 @@ func (s *TokenService) CreateToken(ctx context.Context, request *connect.Request
 			return nil, connect.NewError(connect.CodeInvalidArgument, validation)
 		}
 		return nil, internalError(ctx, err, "failed to create token")
+	}
+
+	// Asked after the token is stored and before its secret is handed out.
+	// Ending somebody's sessions comes before revoking their tokens, so a
+	// session that is still good here was ended after the token was stored
+	// and the revocation finds it. One that is not gets no secret, and
+	// without it the token is of no use even if deleting it fails.
+	if s.StillAllowed != nil {
+		if err := s.StillAllowed(ctx); err != nil {
+			if _, deleteErr := s.Tokens.Delete(user, token.ID); deleteErr != nil && !errors.Is(deleteErr, storage.ErrTokenNotFound) {
+				traces.Logger(ctx).Error(fmt.Errorf("failed to delete the token %s of a request that may no longer create one: %w", token.ID, deleteErr))
+			}
+			return nil, err
+		}
 	}
 
 	fields := logrus.Fields{"token": token.ID, "token_name": token.Name}

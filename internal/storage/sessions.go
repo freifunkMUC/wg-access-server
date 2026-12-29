@@ -182,7 +182,7 @@ func (s *SQLStorage) TouchSession(id string, at time.Time) error {
 	if q.Error != nil {
 		return fmt.Errorf("failed to record the use of a session: %w", q.Error)
 	}
-	if q.RowsAffected == 0 {
+	if s.matched(q, &Session{}, "id = ?", id) == 0 {
 		return ErrSessionNotFound
 	}
 	return nil

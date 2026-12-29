@@ -221,6 +221,34 @@ func (m *Manager) Authenticate(secret string) (*authsession.Identity, *storage.A
 
 // List returns the tokens of one owner, or every token for "". Their expiry
 // is the one that applies, which the cap may have brought forward.
+// StillValid reports whether the token with this id would still be accepted:
+// it exists, has not expired and its owner passes the claims check. It is what
+// a request asks again once it is about to act, because a token is checked
+// when the request arrives and may be revoked before the request is read.
+func (m *Manager) StillValid(id string) error {
+	token, err := m.storage.GetToken(id)
+	if errors.Is(err, storage.ErrTokenNotFound) {
+		return ErrInvalid
+	}
+	if err != nil {
+		return err
+	}
+	if m.effective(token).Expired(m.now()) {
+		return ErrExpired
+	}
+
+	identity := &authsession.Identity{}
+	if err := json.Unmarshal([]byte(token.Identity), identity); err != nil {
+		return fmt.Errorf("failed to decode the identity of api token %s: %w", token.ID, err)
+	}
+	if m.claims != nil {
+		if err := m.claims(identity); err != nil {
+			return &ForbiddenError{err}
+		}
+	}
+	return nil
+}
+
 func (m *Manager) List(owner string) ([]*storage.APIToken, error) {
 	tokens, err := m.storage.ListTokens(owner)
 	if err != nil {
