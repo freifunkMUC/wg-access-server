@@ -41,6 +41,37 @@ describe('clientConfig', () => {
     expect(file).toContain('Endpoint = vpn.example.com:51820');
   });
 
+  // The whole file, byte for byte: options that are not set leave an empty
+  // line, and the file ends without one.
+  it('writes the file without any option', () => {
+    expect(config()).toBe(
+      '[Interface]\nPrivateKey = devicekey=\nAddress = 10.44.0.2/32\n\n\n\n' +
+        '[Peer]\nPublicKey = serverkey=\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = vpn.example.com:51820',
+    );
+  });
+
+  it('writes the file with every option', () => {
+    expect(
+      config(
+        { dnsEnabled: true, clientConfigDnsSearchDomain: 'vpn.home.arpa', clientConfigMtu: 1280 },
+        { presharedKey: 'shared=', persistentKeepalive: 25 },
+      ),
+    ).toBe(
+      '[Interface]\nPrivateKey = devicekey=\nAddress = 10.44.0.2/32\n' +
+        'DNS = 10.44.0.1, fd48:4c4:7aa9::1, vpn.home.arpa\nMTU = 1280\n\n' +
+        '[Peer]\nPublicKey = serverkey=\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = vpn.example.com:51820\n' +
+        'PresharedKey = shared=\nPersistentKeepalive = 25',
+    );
+  });
+
+  it('keeps the line of an option left out in the middle', () => {
+    expect(config({ clientConfigMtu: 1280 }, { persistentKeepalive: 25 })).toBe(
+      '[Interface]\nPrivateKey = devicekey=\nAddress = 10.44.0.2/32\n\nMTU = 1280\n\n' +
+        '[Peer]\nPublicKey = serverkey=\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = vpn.example.com:51820\n' +
+        '\nPersistentKeepalive = 25',
+    );
+  });
+
   it('leaves out what is not configured', () => {
     const file = config();
     expect(file).not.toContain('DNS =');

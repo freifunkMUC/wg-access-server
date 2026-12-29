@@ -14,7 +14,6 @@ import Input from '@mui/material/Input';
 import InputLabel from '@mui/material/InputLabel';
 import Typography from '@mui/material/Typography';
 import AddIcon from '@mui/icons-material/Add';
-import { codeBlock } from 'common-tags';
 import { observer } from 'mobx-react';
 import React from 'react';
 import { box_keyPair, randomBytes } from 'tweetnacl-ts';
@@ -305,18 +304,22 @@ export function clientConfig(opts: {
     dnsInfo.push(info.clientConfigDnsSearchDomain);
   }
 
-  return codeBlock`
-        [Interface]
-        PrivateKey = ${opts.privateKey}
-        Address = ${opts.address}
-        ${0 < dnsInfo.length && `DNS = ${dnsInfo.join(', ')}`}
-        ${info.clientConfigMtu != 0 && `MTU = ${info.clientConfigMtu}`}
-
-        [Peer]
-        PublicKey = ${info.publicKey}
-        AllowedIPs = ${info.allowedIps}
-        Endpoint = ${`${info.host?.value || window.location.hostname}:${info.port || '51820'}`}
-        ${opts.presharedKey ? `PresharedKey = ${opts.presharedKey}` : ``}
-        ${opts.persistentKeepalive > 0 ? `PersistentKeepalive = ${opts.persistentKeepalive}` : ``}
-      `;
+  // An option that is not set leaves an empty line behind, except at the end of
+  // the file.
+  return [
+    '[Interface]',
+    `PrivateKey = ${opts.privateKey}`,
+    `Address = ${opts.address}`,
+    dnsInfo.length > 0 ? `DNS = ${dnsInfo.join(', ')}` : '',
+    info.clientConfigMtu !== 0 ? `MTU = ${info.clientConfigMtu}` : '',
+    '',
+    '[Peer]',
+    `PublicKey = ${info.publicKey}`,
+    `AllowedIPs = ${info.allowedIps}`,
+    `Endpoint = ${info.host?.value || window.location.hostname}:${info.port || '51820'}`,
+    opts.presharedKey ? `PresharedKey = ${opts.presharedKey}` : '',
+    opts.persistentKeepalive > 0 ? `PersistentKeepalive = ${opts.persistentKeepalive}` : '',
+  ]
+    .join('\n')
+    .trimEnd();
 }
