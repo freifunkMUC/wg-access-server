@@ -11,7 +11,7 @@ if [[ ! "$(docker ps -aqf name=$NAME)" ]]; then
     -p 5432:5432 \
     -d \
     --name "$NAME" \
-    postgres:11-alpine
+    postgres:19-alpine
 else
   docker start "$NAME"
 fi

@@ -12,27 +12,28 @@ permissions:
 jobs:
   test-go:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        go: ["1.26"]
-    name: Go ${{ matrix.go }} tests
+    name: Go tests
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Go version of the image
+        id: go
+        run: .github/go-version.sh >> "$GITHUB_OUTPUT"
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ matrix.go }}
+          go-version: ${{ steps.go.outputs.version }}
           cache: true # Aktiviert Caching für Go-Module
 
       - name: Cache Go modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ matrix.go }}-${{ hashFiles('**/go.sum') }}
+          key: go-mod-${{ runner.os }}-${{ steps.go.outputs.version }}-${{ hashFiles('**/go.sum') }}
           restore-keys: |
-            go-mod-${{ runner.os }}-${{ matrix.go }}-
+            go-mod-${{ runner.os }}-${{ steps.go.outputs.version }}-
 
       # the end-to-end test for the Connect API drives the real binary
       - name: Build the server
@@ -52,6 +53,25 @@ jobs:
           WG_BINARY: /tmp/wg-access-server
           WG_TEST_NFTABLES: "1"
 
+  # go.mod names an older Go than CI and the image use, for those who build
+  # with their distribution's toolchain. This keeps that promise true.
+  go-minimum:
+    runs-on: ubuntu-latest
+    name: Build with the oldest Go (go.mod)
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # vet compiles the tests too
+      - name: Vet
+        run: go vet ./...
+
   # Known vulnerabilities in the dependencies and in the standard library this
   # is built with. It reports only what the code actually reaches, which is why
   # it can fail the build instead of filling a report nobody reads.
@@ -62,6 +82,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Go version of the image
+        id: go
+        run: .github/go-version.sh >> "$GITHUB_OUTPUT"
+
       # The standard library this is built with is part of what gets scanned, so
       # this job needs the newest patch release rather than whichever one the
       # runner image happens to carry. Without check-latest it reports every
@@ -70,7 +94,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26"
+          go-version: ${{ steps.go.outputs.version }}
           check-latest: true
           cache: true
 
@@ -105,18 +129,22 @@ jobs:
     # only run when a real server is configured. Without this job they are
     # skipped everywhere and only ever tested by hand.
     #
-    # Both ends of what the documentation says is supported are tested, plus
-    # MariaDB, which it calls a compatible flavour of MySQL.
+    # Both ends of what is still supported upstream, as far as the databases
+    # have one: PostgreSQL from the oldest to the newest major, MySQL's older
+    # LTS, newest LTS and newest release, and MariaDB, which the documentation
+    # calls a compatible flavour of MySQL.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - postgres: postgres:13-alpine
-            mysql: mysql:8.0
-          - postgres: postgres:18-alpine
-            mysql: mysql:9
+          - postgres: postgres:15-alpine
+            mysql: mysql:8.4
           - postgres: postgres:17-alpine
             mysql: mariadb:11.4
+          - postgres: postgres:18-alpine
+            mysql: mysql:9.7
+          - postgres: postgres:19-alpine
+            mysql: mysql:26.10
     services:
       postgres:
         image: ${{ matrix.postgres }}
@@ -149,10 +177,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Go version of the image
+        id: go
+        run: .github/go-version.sh >> "$GITHUB_OUTPUT"
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26"
+          go-version: ${{ steps.go.outputs.version }}
           cache: true
 
       # -race because what these tests are about is concurrency: several
