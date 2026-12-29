@@ -195,6 +195,30 @@ describe('acting on several devices at once', () => {
     expect(toasted).toHaveBeenCalledWith(expect.objectContaining({ text: '1 device unblocked' }));
   });
 
+  // lifting one block gives somebody whose access was revoked all of it back,
+  // which the question did not say
+  it('names whose revoked access unblocking gives back', async () => {
+    listUsers.mockResolvedValue({
+      items: [
+        { name: 'alice', displayName: 'Alice Example', accessRevoked: false } as User.AsObject,
+        { name: 'bob', displayName: 'Bob Roe', accessRevoked: true } as User.AsObject,
+      ],
+    });
+    render(<AllDevices />);
+    await screen.findByText('alice-laptop');
+
+    select('alice-laptop');
+    fireEvent.click(screen.getByRole('button', { name: 'Unblock selected' }));
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    expect(String(asked.mock.calls[0][0])).not.toMatch(/sign in again/);
+
+    await waitFor(() => expect(screen.queryByText(/selected/)).toBeNull());
+    select('bob-phone');
+    fireEvent.click(screen.getByRole('button', { name: 'Unblock selected' }));
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+    expect(String(asked.mock.calls[1][0])).toMatch(/access of Bob Roe was taken away.*sign in again/);
+  });
+
   it('deletes what is ticked, after saying that it cannot be undone', async () => {
     render(<AllDevices />);
     await screen.findByText('alice-laptop');

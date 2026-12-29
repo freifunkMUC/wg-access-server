@@ -251,8 +251,32 @@ export const AllDevices = observer(function AllDevices() {
     }
   };
 
-  const toggleBlocked = (device: Device.AsObject) => {
+  // Lifting the block of one device is what gives somebody whose access was
+  // revoked their access back, sign-in included. Those are named, so that it
+  // does not happen by the way.
+  const revokedOwners = (devices: Device.AsObject[]) => {
+    const revoked = new Set((userResource.current ?? []).filter((user) => user.accessRevoked).map((user) => user.name));
+    const owners = new Map<string, string>();
+    for (const device of devices) {
+      if (revoked.has(device.owner)) {
+        owners.set(device.owner, device.ownerName || device.owner);
+      }
+    }
+    return [...owners.values()];
+  };
+
+  const toggleBlocked = async (device: Device.AsObject) => {
     const blocked = !device.disabled;
+    const [revoked] = blocked ? [] : revokedOwners([device]);
+    if (
+      revoked &&
+      !(await confirm(
+        `Let ${device.name} connect again? The access of ${revoked} was taken away, and unblocking one of their ` +
+          'devices gives it back: they can sign in again.',
+      ))
+    ) {
+      return;
+    }
     return setAccess(
       device,
       { disabled: { value: blocked } },
@@ -325,11 +349,15 @@ export const AllDevices = observer(function AllDevices() {
     }
   };
 
-  const blockSelected = (blocked: boolean) =>
-    bulk(
+  const blockSelected = (blocked: boolean) => {
+    const revoked = blocked ? [] : revokedOwners(selectedDevices);
+    return bulk(
       blocked
         ? `Block ${count(selectedDevices.length, 'device')}? They stop connecting at once. Nothing is deleted - you can unblock them later.`
-        : `Let ${count(selectedDevices.length, 'device')} connect again? The configurations their users have keep working.`,
+        : `Let ${count(selectedDevices.length, 'device')} connect again? The configurations their users have keep working.` +
+            (revoked.length
+              ? ` The access of ${revoked.join(', ')} was taken away, and this gives it back: they can sign in again.`
+              : ''),
       (device) =>
         grpc.devices.setDeviceAccess({
           name: device.name,
@@ -339,6 +367,7 @@ export const AllDevices = observer(function AllDevices() {
         }),
       blocked ? 'blocked' : 'unblocked',
     );
+  };
 
   const deleteSelected = () =>
     bulk(

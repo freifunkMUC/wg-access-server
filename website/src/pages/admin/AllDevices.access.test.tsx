@@ -45,6 +45,7 @@ vi.mock('../../components/Toast', () => ({ toast: vi.fn() }));
 
 import { grpc } from '../../Api';
 import { AppState } from '../../AppState';
+import { confirm } from '../../components/Present';
 import { toast } from '../../components/Toast';
 import { Device } from '../../sdk/devices_pb';
 import { AllDevices, endOfDay, isoDay } from './AllDevices';
@@ -53,6 +54,7 @@ const listUsers = vi.mocked(grpc.users.listUsers);
 const listAllDevices = vi.mocked(grpc.devices.listAllDevices);
 const setDeviceAccess = vi.mocked(grpc.devices.setDeviceAccess);
 const toastMock = vi.mocked(toast);
+const asked = vi.mocked(confirm);
 
 function makeDevice(overrides: Partial<Device.AsObject> = {}): Device.AsObject {
   return {
@@ -111,6 +113,29 @@ describe('AllDevices access', () => {
         disabled: { value: true },
       });
     });
+  });
+
+  // one device unblocked gives a user whose access was revoked all of it
+  // back, so that is asked first; any other device is unblocked at once
+  it('asks before unblocking a device of somebody whose access was revoked', async () => {
+    const device = makeDevice({ name: 'device-a', disabled: true });
+    listUsers.mockResolvedValue({
+      items: [{ name: 'alice', displayName: 'Alice', policies: [], twoFactor: false, accessRevoked: true }],
+    });
+    listAllDevices.mockResolvedValue({ items: [device] });
+    setDeviceAccess.mockResolvedValue({ ...device, disabled: false });
+    asked.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+    render(<AllDevices />);
+    await screen.findByText('device-a');
+
+    clickInRowWith('device-a', 'Unblock');
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    expect(String(asked.mock.calls[0][0])).toMatch(/access of Alice was taken away.*sign in again/);
+    expect(setDeviceAccess).not.toHaveBeenCalled();
+
+    clickInRowWith('device-a', 'Unblock');
+    await waitFor(() => expect(setDeviceAccess).toHaveBeenCalledTimes(1));
   });
 
   it('offers to unblock a device that is blocked, and shows why it cannot connect', async () => {
