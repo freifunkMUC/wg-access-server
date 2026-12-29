@@ -63,7 +63,7 @@ export const AddDevice = observer(function AddDevice({ onAdd, onRefresh }: Props
     setManualIPv6Address('');
   };
 
-  const submit = async (event: React.FormEvent) => {
+  const submit = async (event: React.SubmitEvent) => {
     event.preventDefault();
 
     const keypair = box_keyPair();

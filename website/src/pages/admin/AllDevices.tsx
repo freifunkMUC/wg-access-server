@@ -867,7 +867,7 @@ interface ExpiryDialogProps {
 export function ExpiryDialog({ device, onClose, onSubmit }: ExpiryDialogProps) {
   const [day, setDay] = React.useState(device.expiresAt ? isoDay(toDate(device.expiresAt)) : '');
 
-  const submit = (event: React.FormEvent) => {
+  const submit = (event: React.SubmitEvent) => {
     event.preventDefault();
     const at = endOfDay(day);
     if (!at) {
@@ -928,7 +928,7 @@ interface RoutesDialogProps {
 export function RoutesDialog({ device, onClose, onSubmit }: RoutesDialogProps) {
   const [value, setValue] = React.useState((device.routes ?? []).join(', '));
 
-  const submit = (event: React.FormEvent) => {
+  const submit = (event: React.SubmitEvent) => {
     event.preventDefault();
     onSubmit(parseRoutes(value));
   };

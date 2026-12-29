@@ -53,7 +53,7 @@ export const Passkeys = observer(function Passkeys() {
     }
   };
 
-  const add = async (event: React.FormEvent) => {
+  const add = async (event: React.SubmitEvent) => {
     event.preventDefault();
     setError(undefined);
     setWorking(true);
