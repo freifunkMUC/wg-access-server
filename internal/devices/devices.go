@@ -442,6 +442,15 @@ func (d *DeviceManager) sync() error {
 		}
 	}
 
+	// The rules before the peers: a peer the rules do not know yet would be
+	// treated as a client outside every policy, and what is routed through
+	// it as no client at all. Without the rules no peer is added or changed
+	// - the ones in place keep the rules they had - until a later sync.
+	if err := d.syncFirewallState(devices); err != nil {
+		logrus.Error(fmt.Errorf("not adding peers until the firewall rules are up to date: %w", err))
+		return nil
+	}
+
 	// Add peers for the devices the interface does not already carry as they
 	// are stored. Configuring one is a round trip to the kernel, and a sync
 	// after a storage reconnect finds almost everything in place already.
@@ -460,8 +469,6 @@ func (d *DeviceManager) sync() error {
 			logrus.Warn(fmt.Errorf("failed to add device during sync: %s: %w", device.Name, err))
 		}
 	}
-
-	d.syncFirewallState(devices)
 
 	return nil
 }

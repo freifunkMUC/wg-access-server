@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sirupsen/logrus"
-
 	"github.com/freifunkMUC/wg-access-server/internal/network"
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
 )
@@ -226,31 +224,43 @@ func (d *DeviceManager) Resync() {
 	}
 }
 
+// firewallRetryInterval is how long a failed update of the firewall rules
+// waits for its next attempt. A var so tests can shorten it.
+var firewallRetryInterval = 5 * time.Second
+
 // syncFirewallState works out what the firewall has to be built from and hands
 // it over, unless it is what the firewall was built from last. A failure is
-// not remembered, so the next change tries again.
-func (d *DeviceManager) syncFirewallState(devices []*storage.Device) {
+// not remembered, and another sync is asked for a little later: nothing else
+// would try again before the next change.
+func (d *DeviceManager) syncFirewallState(devices []*storage.Device) error {
 	if d.firewallSync == nil {
-		return
+		return nil
 	}
 
+	err := d.applyFirewallState(devices)
+	if err != nil {
+		time.AfterFunc(firewallRetryInterval, d.Resync)
+	}
+	return err
+}
+
+func (d *DeviceManager) applyFirewallState(devices []*storage.Device) error {
 	state, err := d.firewallState(devices)
 	if err != nil {
-		logrus.Warn(fmt.Errorf("failed to work out the firewall rules: %w", err))
-		return
+		return fmt.Errorf("failed to work out the firewall rules: %w", err)
 	}
 
 	d.firewallMu.Lock()
 	defer d.firewallMu.Unlock()
 	if state.key() == d.firewall.key() {
-		return
+		return nil
 	}
 
 	if err := d.firewallSync(state); err != nil {
-		logrus.Error(fmt.Errorf("failed to update the firewall rules: %w", err))
-		return
+		return fmt.Errorf("failed to update the firewall rules: %w", err)
 	}
 	d.firewall = state
+	return nil
 }
 
 // firewallState collects what the rules are made of: the networks behind the
