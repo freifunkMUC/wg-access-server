@@ -129,7 +129,7 @@ func (s *TokenService) user(ctx context.Context) (*authsession.Identity, error) 
 func mapToken(t *storage.APIToken) *proto.Token {
 	token := &proto.Token{
 		Id:         t.ID,
-		Name:       t.Name,
+		Name:       storage.ValidText(t.Name),
 		Owner:      t.Owner,
 		CreatedAt:  timeToTimestamp(&t.CreatedAt),
 		ExpiresAt:  timeToTimestamp(t.ExpiresAt),
@@ -138,7 +138,7 @@ func mapToken(t *storage.APIToken) *proto.Token {
 	// the display name is part of the identity the token acts as
 	identity := &authsession.Identity{}
 	if err := json.Unmarshal([]byte(t.Identity), identity); err == nil {
-		token.OwnerName = identity.Name
+		token.OwnerName = storage.ValidText(identity.Name)
 	}
 	return token
 }

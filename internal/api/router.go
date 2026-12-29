@@ -87,7 +87,12 @@ func Router(deps *Services) http.Handler {
 		router.PathPrefix(path).Handler(handler)
 	}
 
-	return router
+	// Answers carry devices with their keys, sessions and recovery codes.
+	// Neither a cache nor the browser's own history should keep them.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		router.ServeHTTP(w, r)
+	})
 }
 
 // logInterceptor reports failures with the trace id of the request.

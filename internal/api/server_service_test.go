@@ -3,12 +3,15 @@ package api
 import (
 	"context"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
 	"github.com/freifunkMUC/wg-access-server/internal/branding"
 	"github.com/freifunkMUC/wg-access-server/internal/config"
+	"github.com/freifunkMUC/wg-access-server/internal/storage"
+	"github.com/freifunkMUC/wg-access-server/internal/users"
 	"github.com/freifunkMUC/wg-access-server/proto/proto"
 )
 
@@ -72,5 +75,36 @@ func TestInfoCarriesTheOwnPicture(t *testing.T) {
 
 	if info.UserPictureUrl != picture {
 		t.Errorf("picture %q, want %q", info.UserPictureUrl, picture)
+	}
+}
+
+// A passkey makes the account one that is asked for a second factor, and the
+// web UI took that for an authenticator app being set up. The two are told
+// apart now.
+func TestInfoTellsAPasskeyFromAnAuthenticatorApp(t *testing.T) {
+	store := storage.NewMemoryStorage()
+	if err := store.SaveUser(&storage.User{Subject: "alice", Provider: "simple", Name: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddPasskey(&storage.Passkey{ID: "one", Owner: "alice", Name: "A key", Data: []byte("{}"), CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	passkeys := users.NewPasskeys(store, users.RelyingPartyFromHost("vpn.example.com", true))
+	twoFactor := users.NewTwoFactor(store, nil, "wg-access-server")
+	twoFactor.UsePasskeys(passkeys)
+
+	cfg := &config.AppConfig{}
+	cfg.VPN.CIDR = "10.44.0.0/24"
+	service := &ServerService{Config: cfg, Wg: noopWireGuardInterface{}, TwoFactor: twoFactor, Passkeys: passkeys}
+	ctx := authsession.SetIdentityCtx(context.Background(),
+		&authsession.AuthSession{Identity: &authsession.Identity{Subject: "alice", Provider: "simple"}})
+
+	res, err := service.Info(ctx, connect.NewRequest(&proto.InfoReq{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info := res.Msg; !info.TwoFactorEnabled || info.AuthenticatorAppEnabled || info.Passkeys != 1 {
+		t.Errorf("second factor %v, authenticator app %v, passkeys %d: want true, false, 1",
+			info.TwoFactorEnabled, info.AuthenticatorAppEnabled, info.Passkeys)
 	}
 }

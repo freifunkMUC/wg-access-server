@@ -95,7 +95,7 @@ export const Passkeys = observer(function Passkeys() {
   };
 
   const remove = async (passkey: Passkey.AsObject) => {
-    const last = (passkeys?.length ?? 0) === 1 && !AppState.info?.twoFactorEnabled;
+    const last = (passkeys?.length ?? 0) === 1 && !AppState.info?.authenticatorAppEnabled;
     const warning = last ? ' It is your last one, so you will sign in with your password alone again.' : '';
     // the password, as for adding one: a browser left signed in must not be
     // enough to take a passkey away

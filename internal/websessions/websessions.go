@@ -274,11 +274,9 @@ func userAgent(r *http.Request) string {
 	if r == nil {
 		return ""
 	}
-	agent := r.UserAgent()
-	if len(agent) > maxUserAgentLength {
-		agent = agent[:maxUserAgentLength]
-	}
-	return agent
+	// A header is bytes, not text, and the list of sessions cannot be sent
+	// with a value in it that is not.
+	return storage.CutText(r.UserAgent(), maxUserAgentLength)
 }
 
 func remoteAddr(r *http.Request) string {

@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	protobuf "google.golang.org/protobuf/proto"
 
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
@@ -182,5 +184,52 @@ func TestDeleteOtherSessionsNeedsASession(t *testing.T) {
 	}
 	if code := connect.CodeOf(err); code != connect.CodeFailedPrecondition {
 		t.Errorf("code = %s, want %s", code, connect.CodeFailedPrecondition)
+	}
+}
+
+// A header is bytes. One session started with a User-Agent that is not text
+// made the whole list impossible to send, so its owner could neither see nor
+// end it.
+func TestListSessionsWithAUserAgentThatIsNotText(t *testing.T) {
+	store := storage.NewMemoryStorage()
+	sessions := websessions.New(store, time.Hour)
+	identity := &authsession.Identity{Subject: "alice", Provider: "simple", Name: "alice"}
+
+	signIn := func(agent string) string {
+		request := httptest.NewRequest("GET", "http://wg-access-server.test/", nil)
+		request.Header.Set("User-Agent", agent)
+		id, err := sessions.Create(identity, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	signIn("evil\xff")
+	// cut inside a character by the length limit
+	signIn(strings.Repeat("a", 254) + "é")
+	current := signIn("Mozilla/5.0")
+
+	// and a row from before the value was cleaned on the way in
+	old, err := sessions.Find(signIn("placeholder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.UserAgent = "old\xc3"
+	if err := store.SaveSession(old); err != nil {
+		t.Fatal(err)
+	}
+
+	service := &SessionService{Sessions: sessions}
+	ctx := authsession.SetIdentityCtx(context.Background(), &authsession.AuthSession{ID: current, Identity: identity})
+	res, err := service.ListSessions(ctx, connect.NewRequest(&proto.ListSessionsReq{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Msg.GetItems()) != 4 {
+		t.Fatalf("listed %d sessions, want 4", len(res.Msg.GetItems()))
+	}
+	// what Connect does with the answer
+	if _, err := protobuf.Marshal(res.Msg); err != nil {
+		t.Errorf("the list cannot be sent: %v", err)
 	}
 }

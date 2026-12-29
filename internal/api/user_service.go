@@ -14,6 +14,7 @@ import (
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authconfig"
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
 	"github.com/freifunkMUC/wg-access-server/internal/devices"
+	"github.com/freifunkMUC/wg-access-server/internal/storage"
 	"github.com/freifunkMUC/wg-access-server/internal/users"
 	"github.com/freifunkMUC/wg-access-server/internal/websessions"
 	"github.com/freifunkMUC/wg-access-server/proto/proto"
@@ -401,6 +402,10 @@ func (d *UserService) DisableTwoFactor(ctx context.Context, request *connect.Req
 		if errors.Is(err, users.ErrWrongPassword) {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("that is not your password"))
 		}
+		if errors.Is(err, users.ErrNoTwoFactor) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				errors.New("no authenticator app is set up; a passkey is removed in the list of passkeys"))
+		}
 		return nil, internalError(ctx, err, "failed to turn the second factor off")
 	}
 
@@ -505,7 +510,7 @@ func (d *UserService) ListPasskeys(ctx context.Context, _ *connect.Request[proto
 	for _, passkey := range passkeys {
 		items = append(items, &proto.Passkey{
 			Id:         passkey.ID,
-			Name:       passkey.Name,
+			Name:       storage.ValidText(passkey.Name),
 			CreatedAt:  timeToTimestamp(&passkey.CreatedAt),
 			LastUsedAt: timeToTimestamp(passkey.LastUsedAt),
 		})
@@ -576,7 +581,7 @@ func (d *UserService) FinishPasskey(ctx context.Context, request *connect.Reques
 
 	return connect.NewResponse(&proto.Passkey{
 		Id:        passkey.ID,
-		Name:      passkey.Name,
+		Name:      storage.ValidText(passkey.Name),
 		CreatedAt: timeToTimestamp(&passkey.CreatedAt),
 	}), nil
 }
@@ -604,7 +609,7 @@ func (d *UserService) RenamePasskey(ctx context.Context, request *connect.Reques
 
 	return connect.NewResponse(&proto.Passkey{
 		Id:         passkey.ID,
-		Name:       passkey.Name,
+		Name:       storage.ValidText(passkey.Name),
 		CreatedAt:  timeToTimestamp(&passkey.CreatedAt),
 		LastUsedAt: timeToTimestamp(passkey.LastUsedAt),
 	}), nil
@@ -691,7 +696,7 @@ func errNoSecondFactorHere() error {
 func mapUser(u *devices.User) *proto.User {
 	return &proto.User{
 		Name:          u.Name,
-		DisplayName:   u.DisplayName,
+		DisplayName:   storage.ValidText(u.DisplayName),
 		LastLogin:     timeToTimestamp(u.LastLogin),
 		Policies:      u.Policies,
 		TwoFactor:     u.TwoFactor,

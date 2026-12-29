@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/freifunkMUC/wg-access-server/internal/storage"
 )
@@ -362,5 +363,11 @@ func TestPasskeyName(t *testing.T) {
 	}
 	if got := passkeyName(strings.Repeat("x", 200)); len(got) != maxPasskeyName {
 		t.Errorf("name is %d characters, want it cut to %d", len(got), maxPasskeyName)
+	}
+	// The field in the web UI counts characters, the column bytes. Cut at a
+	// byte, this name ended inside a character and the list could not be sent.
+	got := passkeyName("Schlüsselbund " + strings.Repeat("ä", 30))
+	if !utf8.ValidString(got) || len(got) > maxPasskeyName || !strings.HasPrefix(got, "Schlüsselbund ää") {
+		t.Errorf("name = %q, want valid text of at most %d bytes", got, maxPasskeyName)
 	}
 }
