@@ -52,7 +52,9 @@ auth:
     # Mark the session cookie as Secure so browsers only send it over HTTPS.
     # Defaults to false, because the web UI is also served over plain HTTP on
     # `port` - enabling this while users reach the UI over http:// silently
-    # breaks login. Turn it on when the UI is only reachable via HTTPS.
+    # breaks login. Turn it on when the UI is only reachable via HTTPS, also
+    # behind a proxy that terminates TLS. WG_SESSION_COOKIE_SECURE=true or
+    # --session-cookie-secure does the same.
     secure: false
   simple:
     # Users is a list of htpasswd encoded username:password pairs

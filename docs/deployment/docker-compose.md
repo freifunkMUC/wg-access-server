@@ -47,6 +47,9 @@ services:
       WG_ADMIN_PASSWORD: "${WG_ADMIN_PASSWORD:?set WG_ADMIN_PASSWORD, the password of the admin account}"
       WG_WIREGUARD_PRIVATE_KEY: "${WG_WIREGUARD_PRIVATE_KEY:?set WG_WIREGUARD_PRIVATE_KEY, e.g. to the output of wg genkey}"
       WG_HTTPS_ENABLED: "false" # Traefik terminates TLS
+      # People only ever reach the web UI over HTTPS, so the browser must
+      # never send the session cookie over plain HTTP.
+      WG_SESSION_COOKIE_SECURE: "true"
       # Believe Traefik's X-Forwarded-For, so that the logs, the audit trail
       # and everybody's own list of sessions name the client rather than
       # Traefik. Use the network Traefik reaches this container on.
@@ -60,6 +63,10 @@ services:
       - "traefik.http.routers.vpn.rule=Host(`vpn.example.com`)"
       - "traefik.http.routers.vpn.entrypoints=websecure"
       - "traefik.http.routers.vpn.tls.certresolver=letsencrypt"
+      # wg-access-server sends HSTS only on its own TLS listener, so here
+      # the proxy has to
+      - "traefik.http.routers.vpn.middlewares=vpn-hsts"
+      - "traefik.http.middlewares.vpn-hsts.headers.stsSeconds=31536000"
       - "traefik.http.services.vpn.loadbalancer.server.port=8000"
 
   traefik:
@@ -119,6 +126,9 @@ services:
       WG_ADMIN_PASSWORD: "${WG_ADMIN_PASSWORD:?set WG_ADMIN_PASSWORD, the password of the admin account}"
       WG_WIREGUARD_PRIVATE_KEY: "${WG_WIREGUARD_PRIVATE_KEY:?set WG_WIREGUARD_PRIVATE_KEY, e.g. to the output of wg genkey}"
       WG_HTTPS_ENABLED: "false" # Traefik terminates TLS
+      # People only ever reach the web UI over HTTPS, so the browser must
+      # never send the session cookie over plain HTTP.
+      WG_SESSION_COOKIE_SECURE: "true"
     ports:
       - "51820:51820/udp"
     devices:
@@ -128,6 +138,8 @@ services:
       - "traefik.http.routers.vpn.rule=Host(`vpn.example.com`)"
       - "traefik.http.routers.vpn.entrypoints=websecure"
       - "traefik.http.routers.vpn.tls=true"
+      - "traefik.http.routers.vpn.middlewares=vpn-hsts"
+      - "traefik.http.middlewares.vpn-hsts.headers.stsSeconds=31536000"
       - "traefik.http.services.vpn.loadbalancer.server.port=8000"
 
   traefik:

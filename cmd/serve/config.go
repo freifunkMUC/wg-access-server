@@ -146,8 +146,16 @@ func (cmd *servecmd) ReadConfig() *config.AppConfig {
 	if !cmd.AppConfig.HttpEnabled && !cmd.AppConfig.HTTPS.Enabled {
 		logrus.Fatal("Both the HTTP and the HTTPS listener are disabled - the web UI would not be reachable at all")
 	}
+	// Either of the two turns it on: the flag cannot take back what the
+	// file asks for, and the default of both is off.
+	if cmd.SessionCookieSecure {
+		if cmd.AppConfig.Auth.SessionStore == nil {
+			cmd.AppConfig.Auth.SessionStore = &authconfig.SessionStoreConfig{}
+		}
+		cmd.AppConfig.Auth.SessionStore.Secure = true
+	}
 	if !cmd.AppConfig.HttpEnabled && (cmd.AppConfig.Auth.SessionStore == nil || !cmd.AppConfig.Auth.SessionStore.Secure) {
-		logrus.Info("The web UI is served over HTTPS only: consider setting auth.sessionStore.secure to keep browsers from ever sending the session cookie over plain HTTP")
+		logrus.Info("The web UI is served over HTTPS only: consider setting auth.sessionStore.secure (WG_SESSION_COOKIE_SECURE) to keep browsers from ever sending the session cookie over plain HTTP")
 	}
 	if cmd.AppConfig.HttpEnabled && cmd.AppConfig.HTTPS.Enabled {
 		// Info, not a warning: serving plain HTTP behind a TLS terminating

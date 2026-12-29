@@ -20,6 +20,7 @@ func Register(app *kingpin.Application) *servecmd {
 	cli.Flag("port", "The port that the web ui server will listen on").Envar("WG_PORT").Default("8000").IntVar(&cmd.AppConfig.Port)
 	cli.Flag("external-host", "The external origin of the server (e.g. https://mydomain.com)").Envar("WG_EXTERNAL_HOST").StringVar(&cmd.AppConfig.ExternalHost)
 	cli.Flag("storage", "The storage backend connection string").Envar("WG_STORAGE").Default("memory://").StringVar(&cmd.AppConfig.Storage)
+	cli.Flag("session-cookie-secure", "Mark the session cookie as Secure, so that browsers send it over HTTPS only (same as auth.sessionStore.secure). For a web UI that is reached over HTTPS only, also behind a proxy that terminates TLS").Envar("WG_SESSION_COOKIE_SECURE").Default("false").BoolVar(&cmd.SessionCookieSecure)
 	cli.Flag("trusted-proxies", "Networks that requests reach this server through (CIDR or address); only their X-Forwarded-For is believed").Envar("WG_TRUSTED_PROXIES").StringsVar(&cmd.AppConfig.TrustedProxies)
 	cli.Flag("enable-metadata", "Enable metadata collection (i.e. metrics)").Envar("WG_ENABLE_METADATA").Default("true").BoolVar(&cmd.AppConfig.EnableMetadata)
 	cli.Flag("enable-device-metrics", "Expose device-level metrics on /metrics (requires enable-metadata)").Envar("WG_ENABLE_DEVICE_METRICS").Default("false").BoolVar(&cmd.AppConfig.EnableDeviceMetrics)
@@ -69,5 +70,8 @@ type servecmd struct {
 	ConfigFilePath          string
 	AdminPasswordFile       string
 	WireGuardPrivateKeyFile string
-	AppConfig               config.AppConfig
+	// SessionCookieSecure turns auth.sessionStore.secure on from a flag or
+	// the environment, where the rest of the session store cannot be set.
+	SessionCookieSecure bool
+	AppConfig           config.AppConfig
 }
