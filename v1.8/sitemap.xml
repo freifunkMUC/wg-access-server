@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <url>
+        <loc>https://www.freie-netze.org/wg-access-server/v1.8/</loc>
+      </url>
+      <url>
+        <loc>https://www.freie-netze.org/wg-access-server/v1.8/about/</loc>
+      </url>
+      <url>
+        <loc>https://www.freie-netze.org/wg-access-server/v1.8/audit/</loc>
+      </url>
+      <url>
+        <loc>https://www.freie-netze.org/wg-access-server/v1.8/auth/</loc>
+      </url>
+      <url>
+        <loc>https://www.freie-netze.org/wg-access-server/v1.8/configuration/</loc>
+      </url>
+      <url>
+        <loc>https://www.freie-netze.org/wg-access-server/v1.8/deployment/docker-compose/</loc>
+      </url>
+      <url>
+        <loc>https://www.freie-netze.org/wg-access-server/v1.8/deployment/docker/</loc>
+      </url>
+      <url>
+        <loc>https://www.freie-netze.org/wg-access-server/v1.8/deployment/kubernetes/</loc>
+      </url>
+      <url>
+        <loc>https://www.freie-netze.org/wg-access-server/v1.8/deployment/raspberry-pi-pi-hole/</loc>
+      </url>
+      <url>
+        <loc>https://www.freie-netze.org/wg-access-server/v1.8/storage/</loc>
+      </url>
+</urlset>
