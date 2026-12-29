@@ -1,7 +1,6 @@
 import { formatDistance } from 'date-fns';
 import timestamp_pb from 'google-protobuf/google/protobuf/timestamp_pb';
 import { toDate } from './Api';
-import { toast } from './components/Toast';
 
 // Errors reaching the UI are either gRPC-web errors, plain Errors or - in
 // theory - anything a rejected promise carries, so narrow instead of casting.
@@ -70,17 +69,16 @@ export function accessRank(device: { disabled?: boolean; expiresAt?: timestamp_p
   return access.blocked ? 2 : 1;
 }
 
-export function setClipboard(text: string) {
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  document.body.appendChild(textarea);
-  textarea.select();
-  document.execCommand('copy');
-  document.body.removeChild(textarea);
-  toast({
-    intent: 'success',
-    text: 'Added to clipboard',
-  });
+const byteUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
+
+// formatBytes writes an amount of traffic in the largest unit that fits, in
+// steps of 1000 and rounded to a whole number: 1500 is "2KB".
+export function formatBytes(bytes: number): string {
+  let power = 0;
+  while (power < byteUnits.length - 1 && bytes >= 1000 ** (power + 1)) {
+    power++;
+  }
+  return Math.round(bytes / 1000 ** power) + byteUnits[power];
 }
 
 export interface DownloadOpts {

@@ -13,9 +13,7 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import { box_keyPair, randomBytes } from 'tweetnacl-ts';
-import numeral from 'numeral';
-import { deviceAccess, lastSeen } from '../Util';
+import { deviceAccess, formatBytes, lastSeen } from '../Util';
 import { AppState } from '../AppState';
 import { PopoverDisplay } from './PopoverDisplay';
 import { Device } from '../sdk/devices_pb';
@@ -24,6 +22,7 @@ import { observer } from 'mobx-react';
 import { confirm, prompt } from './Present';
 import { toast } from './Toast';
 import { errorMessage } from '../Util';
+import { generateKeyPair, generatePresharedKey } from '../WireGuardKeys';
 import { Chip, IconButton, Skeleton, Stack, Typography } from '@mui/material';
 import { clientConfig } from './AddDevice';
 import { GetConnected } from './GetConnected';
@@ -32,11 +31,6 @@ interface Props {
   device: Device.AsObject;
   // called whenever the device changed, so the list can reload
   onChange: () => void;
-}
-
-// base64 of what the browser generated: the private half never leaves it.
-function encode(bytes: Uint8Array): string {
-  return window.btoa(String.fromCharCode(...Array.from(bytes)));
 }
 
 export const DeviceListItem = observer(function DeviceListItem({ device, onChange }: Props) {
@@ -57,12 +51,10 @@ export const DeviceListItem = observer(function DeviceListItem({ device, onChang
       return;
     }
 
-    const keypair = box_keyPair();
-    const publicKey = encode(new Uint8Array(keypair.publicKey));
-    const privateKey = encode(new Uint8Array(keypair.secretKey));
+    const { publicKey, privateKey } = generateKeyPair();
     // a device that had a pre-shared key gets a new one; one that had none
     // does not suddenly need one
-    const presharedKey = device.presharedKey ? encode(randomBytes(32)) : '';
+    const presharedKey = device.presharedKey ? generatePresharedKey() : '';
 
     try {
       const rotated = await grpc.devices.rotateDeviceKey({ name: device.name, publicKey, presharedKey });
@@ -146,8 +138,8 @@ export const DeviceListItem = observer(function DeviceListItem({ device, onChang
         ...(metadata && device.connected
           ? [
               ['Endpoint', device.endpoint] as Row,
-              ['Download', numeral(device.transmitBytes).format('0b')] as Row,
-              ['Upload', numeral(device.receiveBytes).format('0b')] as Row,
+              ['Download', formatBytes(device.transmitBytes)] as Row,
+              ['Upload', formatBytes(device.receiveBytes)] as Row,
             ]
           : []),
         ...(metadata && !device.connected ? [['Disconnected'] as Row] : []),

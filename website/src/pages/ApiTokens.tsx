@@ -230,7 +230,7 @@ export function CreateTokenDialog({ onClose, onCreated }: CreateTokenDialogProps
   const [days, setDays] = useState(choices.some((l) => l.days === 90) ? 90 : choices[choices.length - 1].days);
   const [error, setError] = useState<string>();
 
-  const submit = async (event: React.FormEvent) => {
+  const submit = async (event: React.SubmitEvent) => {
     event.preventDefault();
     const expiresAt = expiryFor(days);
     try {

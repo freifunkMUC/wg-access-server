@@ -60,7 +60,7 @@ export const TwoFactor = observer(function TwoFactor() {
     }
   };
 
-  const confirm = async (event: React.FormEvent) => {
+  const confirm = async (event: React.SubmitEvent) => {
     event.preventDefault();
     setError(undefined);
     setWorking(true);
@@ -81,7 +81,7 @@ export const TwoFactor = observer(function TwoFactor() {
 
   // A fresh set, without turning the second factor off and on again: the
   // authenticator app stays as it is, only the codes change.
-  const newCodes = async (event: React.FormEvent) => {
+  const newCodes = async (event: React.SubmitEvent) => {
     event.preventDefault();
     setError(undefined);
     setWorking(true);
@@ -98,7 +98,7 @@ export const TwoFactor = observer(function TwoFactor() {
     }
   };
 
-  const disable = async (event: React.FormEvent) => {
+  const disable = async (event: React.SubmitEvent) => {
     event.preventDefault();
     setError(undefined);
     setWorking(true);

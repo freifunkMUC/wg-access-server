@@ -93,7 +93,8 @@ describe('giving a device a new key', () => {
     // the private half never went to the server, but has to reach the user -
     // with the address the device keeps, and without the public half in it
     const shown = await screen.findByTestId('config');
-    expect(shown.textContent).toMatch(/PrivateKey = [A-Za-z0-9+/]{43}=/);
+    const privateKey = shown.textContent!.match(/PrivateKey = ([A-Za-z0-9+/]{43}=)/)![1];
+    expect(Object.values(sent)).not.toContain(privateKey);
     expect(shown.textContent).toContain('Address = 10.44.0.2/32');
     expect(shown.textContent).not.toContain(sent.publicKey);
     expect(screen.getByText(/The new configuration for/)).toBeTruthy();

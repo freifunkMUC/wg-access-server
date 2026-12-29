@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accessRank, deviceAccess, errorMessage, lastSeen } from './Util';
+import { accessRank, deviceAccess, errorMessage, formatBytes, lastSeen } from './Util';
 import { dateToTimestamp } from './Api';
 
 describe('errorMessage', () => {
@@ -69,5 +69,29 @@ describe('accessRank', () => {
     expect(accessRank({ expiresAt: dateToTimestamp(inTwoDays) })).toBe(1);
     expect(accessRank({ expiresAt: dateToTimestamp(anHourAgo) })).toBe(2);
     expect(accessRank({ disabled: true })).toBe(2);
+  });
+});
+
+describe('formatBytes', () => {
+  // the expected values are what numeral 2.0.6 returned for the format '0b'
+  it.each([
+    [0, '0B'],
+    [1, '1B'],
+    [999, '999B'],
+    [1000, '1KB'],
+    [1499, '1KB'],
+    [1500, '2KB'],
+    [2500, '3KB'],
+    [999499, '999KB'],
+    [999500, '1000KB'],
+    [999999, '1000KB'],
+    [1000000, '1MB'],
+    [1234567890, '1GB'],
+    [5e12, '5TB'],
+    [7.5e15, '8PB'],
+    // more than an int64 counter can hold
+    [2 ** 63, '9EB'],
+  ])('writes %d as %s', (bytes, expected) => {
+    expect(formatBytes(bytes)).toBe(expected);
   });
 });

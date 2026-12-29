@@ -35,7 +35,7 @@ export const Password = observer(function Password() {
   const mismatch = repeat.length > 0 && next !== repeat;
   const ready = current.length > 0 && next.length >= minPasswordLength && next === repeat;
 
-  const submit = async (event: React.FormEvent) => {
+  const submit = async (event: React.SubmitEvent) => {
     event.preventDefault();
     if (!ready || working) {
       return;
