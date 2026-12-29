@@ -358,12 +358,9 @@ func (d *Device) AccessAllowed(at time.Time) bool {
 func NewStorage(uri string) (Storage, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
-		// url.Error contains the full uri including the password
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-		return nil, fmt.Errorf("error parsing storage uri: %w", err)
+		// Neither the error nor its cause may be passed on: both quote the
+		// part of the uri that did not parse, which is where the password is.
+		return nil, errors.New("error parsing storage uri: it is not a valid URL - special characters in the password, such as ?, # or /, have to be percent-encoded")
 	}
 
 	switch u.Scheme {
@@ -377,9 +374,20 @@ func NewStorage(uri string) (Storage, error) {
 	case "mysql":
 		fallthrough
 	case "sqlite3":
-		logrus.Infof("Storing data in SQL backend at %s", u.Redacted())
+		logrus.Infof("Storing data in SQL backend at %s", describeStorage(u))
 		return NewSqlStorage(u), nil
 	}
 
-	return nil, fmt.Errorf("unknown storage backend %s", u.Redacted())
+	return nil, fmt.Errorf("unknown storage backend %q", u.Scheme)
+}
+
+// describeStorage names a storage for the log: where it is, without whatever
+// may hold credentials. Hiding the password of the user part is not enough -
+// a connection parameter can carry one too, and a password with an unencoded
+// "/" ends up in the host and the path.
+func describeStorage(u *url.URL) string {
+	if strings.Contains(u.Path, "@") || strings.Contains(u.RawQuery, "@") {
+		return u.Scheme + ": (not shown: the URI has an @ after the host, so the password probably holds a character that has to be percent-encoded)"
+	}
+	return u.Scheme + "://" + u.Host + u.Path
 }
