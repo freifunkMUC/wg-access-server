@@ -484,10 +484,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#grpc-code-generation" class="md-nav__link">
+  <a href="#api-code-generation" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        gRPC code generation:
+        API code generation:
       </span>
     </span>
   </a>
@@ -1016,10 +1016,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#grpc-code-generation" class="md-nav__link">
+  <a href="#api-code-generation" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        gRPC code generation:
+        API code generation:
       </span>
     </span>
   </a>
@@ -1352,26 +1352,25 @@ npm<span class="w"> </span>run<span class="w"> </span>screenshots
 <p>It builds the web UI and the server, starts the server with a few example devices and writes the
 images to <code>screenshots/</code>. It needs Go and leaves nothing running.</p>
 <h3 id="the-api">The API:<a class="headerlink" href="#the-api" title="Permanent link"> ¶</a></h3>
-<p>The web UI talks to the server over <a href="https://github.com/grpc/grpc-web">gRPC-Web</a>. The API is
-served under <code>/api</code> by <a href="https://connectrpc.com">connectrpc</a>, which speaks gRPC-Web itself, as well
-as its own <a href="https://connectrpc.com/docs/protocol">Connect protocol</a>. The latter is plain HTTP and
-JSON, so with a session - here from the admin password - a request can be sent with curl:</p>
+<p>The API is served under <code>/api</code> by <a href="https://connectrpc.com">connectrpc</a>. The web UI uses its
+<a href="https://connectrpc.com/docs/protocol">Connect protocol</a>, which is plain HTTP and JSON, so with a
+session - here from the admin password - a request can be sent with curl. Clients that speak
+<a href="https://github.com/grpc/grpc-web">gRPC-Web</a> work as well.</p>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-c<span class="w"> </span>cookies<span class="w"> </span>-d<span class="w"> </span><span class="nv">username</span><span class="o">=</span>admin<span class="w"> </span>-d<span class="w"> </span><span class="nv">password</span><span class="o">=</span>&lt;password&gt;<span class="w"> </span>https://localhost:8443/signin/simpleauth
 curl<span class="w"> </span>-b<span class="w"> </span>cookies<span class="w"> </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span>-d<span class="w"> </span><span class="s1">'{}'</span><span class="w"> </span>https://localhost:8443/api/proto.Server/Info
 </code></pre></div>
 <p>For scripts, <a href="https://www.freie-netze.org/wg-access-server/auth/#api-tokens">API tokens</a> replace the session.</p>
-<h3 id="grpc-code-generation">gRPC code generation:<a class="headerlink" href="#grpc-code-generation" title="Permanent link"> ¶</a></h3>
-<p>The client communicates with the server via gRPC web. You can edit the API specification in <code>./proto/*.proto</code>.</p>
+<h3 id="api-code-generation">API code generation:<a class="headerlink" href="#api-code-generation" title="Permanent link"> ¶</a></h3>
+<p>The API is specified in <code>./proto/*.proto</code>.</p>
 <p>After changing a service or message definition, you must regenerate the server and client code:</p>
 <div class="highlight"><pre><span></span><code>go<span class="w"> </span>install<span class="w"> </span>tool<span class="w">   </span><span class="c1"># the code generators, pinned in go.mod</span>
 ./codegen.sh
 <span class="nb">cd</span><span class="w"> </span>website<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>npm<span class="w"> </span>run<span class="w"> </span>codegen
 </code></pre></div>
-<p>Or use the Dockerfile at <code>proto/Dockerfile</code>:</p>
-<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>build<span class="w"> </span>-f<span class="w"> </span>proto/Dockerfile<span class="w"> </span>--target<span class="w"> </span>proto-js<span class="w"> </span>-t<span class="w"> </span>wg-access-server-proto:js<span class="w"> </span>.
-docker<span class="w"> </span>build<span class="w"> </span>-f<span class="w"> </span>proto/Dockerfile<span class="w"> </span>--target<span class="w"> </span>proto-go<span class="w"> </span>-t<span class="w"> </span>wg-access-server-proto:go<span class="w"> </span>.
-docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--user<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>id<span class="w"> </span>-u<span class="k">)</span><span class="s2">:</span><span class="k">$(</span>id<span class="w"> </span>-g<span class="k">)</span><span class="s2">"</span><span class="w"> </span>-v<span class="w"> </span><span class="sb">`</span><span class="nb">pwd</span><span class="sb">`</span>/proto:/proto<span class="w"> </span>-v<span class="w"> </span><span class="sb">`</span><span class="nb">pwd</span><span class="sb">`</span>/website/src/sdk:/code/src/sdk<span class="w"> </span>wg-access-server-proto:js
-docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--user<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>id<span class="w"> </span>-u<span class="k">)</span><span class="s2">:</span><span class="k">$(</span>id<span class="w"> </span>-g<span class="k">)</span><span class="s2">"</span><span class="w"> </span>-v<span class="w"> </span><span class="sb">`</span><span class="nb">pwd</span><span class="sb">`</span>/proto:/code/proto<span class="w"> </span>wg-access-server-proto:go
+<p><code>codegen.sh</code> needs <code>protoc</code>; <code>npm run codegen</code> brings what it needs. Without <code>protoc</code>, use the Dockerfile at
+<code>proto/Dockerfile</code> for the server's part:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>build<span class="w"> </span>-f<span class="w"> </span>proto/Dockerfile<span class="w"> </span>-t<span class="w"> </span>wg-access-server-proto<span class="w"> </span>.
+docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--user<span class="w"> </span><span class="s2">"</span><span class="k">$(</span>id<span class="w"> </span>-u<span class="k">)</span><span class="s2">:</span><span class="k">$(</span>id<span class="w"> </span>-g<span class="k">)</span><span class="s2">"</span><span class="w"> </span>-v<span class="w"> </span><span class="sb">`</span><span class="nb">pwd</span><span class="sb">`</span>/proto:/code/proto<span class="w"> </span>wg-access-server-proto
 </code></pre></div>
 <h2 id="license">License<a class="headerlink" href="#license" title="Permanent link"> ¶</a></h2>
 <p>MIT - see <a href="https://github.com/freifunkMUC/wg-access-server/blob/master/LICENSE">LICENSE</a>.</p>
