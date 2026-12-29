@@ -12,6 +12,7 @@ import (
 
 	"github.com/freifunkMUC/wg-access-server/internal/apitokens"
 	"github.com/freifunkMUC/wg-access-server/internal/authnz"
+	"github.com/freifunkMUC/wg-access-server/internal/authnz/authconfig"
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authsession"
 	"github.com/freifunkMUC/wg-access-server/internal/config"
 	"github.com/freifunkMUC/wg-access-server/internal/devices"
@@ -49,7 +50,8 @@ func (h *hookedTokens) DeleteTokensForOwner(owner string) (int, error) {
 // with real sessions and tokens to ask.
 func checkedServices(t *testing.T, s storage.Storage, disabled func(string) (bool, error)) *Services {
 	t.Helper()
-	conf := &config.AppConfig{}
+	// the provider of signedIn, as one that is not configured is refused
+	conf := &config.AppConfig{Auth: authconfig.AuthConfig{ProviderConfig: authconfig.ProviderConfig{OIDC: &authconfig.OIDCConfig{Name: "test"}}}}
 	claims := authnz.ClaimsMiddleware(conf, disabled)
 	return &Services{
 		Config:        conf,

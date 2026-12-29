@@ -131,7 +131,7 @@ describe('AllDevices access', () => {
 
     clickInRowWith('device-a', 'Unblock');
     await waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
-    expect(String(asked.mock.calls[0][0])).toMatch(/access of Alice was taken away.*sign in again/);
+    expect(String(asked.mock.calls[0][0])).toMatch(/access of Alice \(alice\) was taken away.*sign in again/);
     expect(setDeviceAccess).not.toHaveBeenCalled();
 
     clickInRowWith('device-a', 'Unblock');

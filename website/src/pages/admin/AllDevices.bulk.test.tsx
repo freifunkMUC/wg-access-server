@@ -216,7 +216,7 @@ describe('acting on several devices at once', () => {
     select('bob-phone');
     fireEvent.click(screen.getByRole('button', { name: 'Unblock selected' }));
     await waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
-    expect(String(asked.mock.calls[1][0])).toMatch(/access of Bob Roe was taken away.*sign in again/);
+    expect(String(asked.mock.calls[1][0])).toMatch(/access of Bob Roe \(bob\) was taken away.*sign in again/);
   });
 
   it('deletes what is ticked, after saying that it cannot be undone', async () => {
