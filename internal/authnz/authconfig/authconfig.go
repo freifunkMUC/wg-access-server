@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/freifunkMUC/wg-access-server/internal/authnz/authruntime"
+	"github.com/sirupsen/logrus"
 )
 
 type ProviderConfig struct {
@@ -86,6 +87,9 @@ func (c *AuthConfig) Validate() error {
 			return fmt.Errorf("%s share the name %q: their users could not be told apart, give each provider its own", strings.Join(where, " and "), name)
 		}
 	}
+	if name, ok := c.FormerlyUnnamedProvider(); ok {
+		logrus.Warnf("An identity provider has no 'name' and is called %q. Set that name in the configuration: changing it later makes its users somebody of another provider", name)
+	}
 	return nil
 }
 
@@ -98,10 +102,10 @@ func (c *AuthConfig) identityProviderNames() map[string][]string {
 	}
 
 	if c.OIDC != nil {
-		add(c.OIDC.Name, "auth.oidc")
+		add(c.OIDC.name(), "auth.oidc")
 	}
 	if c.Gitlab != nil {
-		add(c.Gitlab.Name, "auth.gitlab")
+		add(c.Gitlab.name(""), "auth.gitlab")
 	}
 	if c.Github != nil {
 		add(c.Github.name(), "auth.github")
@@ -118,7 +122,7 @@ func (c *AuthConfig) identityProviderNames() map[string][]string {
 			add(name, "auth.multiple."+key+".oidc")
 		}
 		if provider.Gitlab != nil {
-			add(provider.Gitlab.Name, "auth.multiple."+key+".gitlab")
+			add(provider.Gitlab.name(key), "auth.multiple."+key+".gitlab")
 		}
 		if provider.Github != nil {
 			name := provider.Github.Name
@@ -129,6 +133,41 @@ func (c *AuthConfig) identityProviderNames() map[string][]string {
 		}
 	}
 	return names
+}
+
+// IdentityProviderNames returns the names the users of the configured
+// identity providers carry. A session or an API token naming another one
+// belongs to a provider that was removed or renamed.
+func (c *AuthConfig) IdentityProviderNames() map[string]bool {
+	names := map[string]bool{}
+	for name := range c.identityProviderNames() {
+		names[name] = true
+	}
+	return names
+}
+
+// FormerlyUnnamedProvider returns the name of the one identity provider that
+// has none in the configuration, and so runs under a default. Its users were
+// stored with an empty provider name before the defaults existed: sessions
+// and API tokens from then still say "", and mean this provider. With several
+// such providers nobody can tell which one "" was, and there is no answer.
+func (c *AuthConfig) FormerlyUnnamedProvider() (string, bool) {
+	var unnamed []string
+	if c.OIDC != nil && c.OIDC.Name == "" {
+		unnamed = append(unnamed, c.OIDC.name())
+	}
+	if c.Gitlab != nil && c.Gitlab.Name == "" {
+		unnamed = append(unnamed, c.Gitlab.name(""))
+	}
+	for key, provider := range c.Multiple {
+		if provider != nil && provider.Gitlab != nil && provider.Gitlab.Name == "" {
+			unnamed = append(unnamed, provider.Gitlab.name(key))
+		}
+	}
+	if len(unnamed) != 1 {
+		return "", false
+	}
+	return unnamed[0], true
 }
 
 // PolicyNames returns the access policies the rules of each provider name,
@@ -267,7 +306,7 @@ func (c *AuthConfig) Providers() []*authruntime.Provider {
 			providers = append(providers, providerConfig.OIDC.Provider())
 		}
 		if providerConfig.Gitlab != nil {
-			providers = append(providers, providerConfig.Gitlab.Provider())
+			providers = append(providers, providerConfig.Gitlab.provider(name))
 		}
 		if providerConfig.Github != nil {
 			if providerConfig.Github.Name == "" {

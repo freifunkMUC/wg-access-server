@@ -242,6 +242,8 @@ func NewMiddleware(config authconfig.AuthConfig, claimsMiddleware authsession.Cl
 // tell refuses the request: the check must not fail open.
 func ClaimsMiddleware(conf *config.AppConfig, disabled func(subject string) (bool, error)) authsession.ClaimsMiddleware {
 	configured := conf.Auth.ConfiguredUsernames()
+	providers := conf.Auth.IdentityProviderNames()
+	formerlyUnnamed, hasFormerlyUnnamed := conf.Auth.FormerlyUnnamedProvider()
 	return func(user *authsession.Identity) error {
 		if user == nil {
 			return &LoginError{
@@ -272,12 +274,27 @@ func ClaimsMiddleware(conf *config.AppConfig, disabled func(subject string) (boo
 				}
 			}
 		}
+		// An identity provider has somebody to ask, but only while it is
+		// configured: a session or a token of one that was taken out of the
+		// configuration, or renamed, must not outlive that either. Nothing is
+		// deleted, so putting the provider back gives them back.
+		provider := user.Provider
+		if provider == "" && hasFormerlyUnnamed {
+			// from before a provider without a name was given a default one
+			provider = formerlyUnnamed
+		}
+		if !authconfig.HasPassword(provider) && !providers[provider] {
+			return &LoginError{
+				msg:  "User has no access",
+				code: NotAuthorized,
+			}
+		}
 		// restrict privilege elevation by username to basic and simple auth users only
 		if (user.Provider == authconfig.BasicAuthProvider || user.Provider == authconfig.SimpleAuthProvider) && user.Subject == conf.AdminUsername {
 			user.Claims.MakeAdmin()
 		}
 		// allow access to users only when access claim is present for OIDC
-		if oidc := findOIDCProvider(&conf.Auth, user.Provider); oidc != nil && oidc.AccessClaim != "" {
+		if oidc := findOIDCProvider(&conf.Auth, provider); oidc != nil && oidc.AccessClaim != "" {
 			if !user.Claims.Has(oidc.AccessClaim, "true") {
 				return &LoginError{
 					msg:  "User has no access",
@@ -294,7 +311,8 @@ func ClaimsMiddleware(conf *config.AppConfig, disabled func(subject string) (boo
 // looking at both the legacy top-level OIDC provider and the ones
 // configured under auth.multiple.
 func findOIDCProvider(auth *authconfig.AuthConfig, name string) *authconfig.OIDCConfig {
-	if auth.OIDC != nil && auth.OIDC.Name == name {
+	// an OIDC provider without a name runs under the default one
+	if auth.OIDC != nil && (auth.OIDC.Name == name || (auth.OIDC.Name == "" && name == authconfig.DefaultOIDCName)) {
 		return auth.OIDC
 	}
 	for providerName, providerConfig := range auth.Multiple {

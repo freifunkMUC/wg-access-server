@@ -51,6 +51,19 @@ type OIDCConfig struct {
 	PictureOrigins []string `yaml:"pictureOrigins"`
 }
 
+// DefaultOIDCName is what the users of 'auth.oidc' carry as their provider
+// when it was given no name. Under 'auth.multiple' the key is the default.
+const DefaultOIDCName = "OIDC"
+
+// name is never empty: an empty provider name is what a device from before
+// devices named their provider carries, and says nothing about anybody.
+func (c *OIDCConfig) name() string {
+	if c.Name == "" {
+		return DefaultOIDCName
+	}
+	return c.Name
+}
+
 func (c *OIDCConfig) Provider() *authruntime.Provider {
 	c.Scopes = ensureScopes(c.Scopes, c.EmailDomains)
 
@@ -64,12 +77,12 @@ func (c *OIDCConfig) Provider() *authruntime.Provider {
 	// the next sign-in asks again.
 	discovery := &oidcDiscovery{config: c}
 	if _, err := discovery.connect(); err != nil {
-		logrus.Errorf("OIDC provider %q: %v; trying again at the next sign-in", c.Name, err)
+		logrus.Errorf("OIDC provider %q: %v; trying again at the next sign-in", c.name(), err)
 	}
 
 	return &authruntime.Provider{
 		Type: OIDCAuthProvider,
-		Name: c.Name,
+		Name: c.name(),
 		Invoke: func(w http.ResponseWriter, r *http.Request, runtime *authruntime.ProviderRuntime) {
 			connection, err := discovery.connect()
 			if err != nil {
@@ -352,7 +365,7 @@ func (c *OIDCConfig) callbackHandler(runtime *authruntime.ProviderRuntime, oauth
 			return
 		}
 		identity := &authsession.Identity{
-			Provider: c.Name,
+			Provider: c.name(),
 			Subject:  subject,
 			Claims:   *claims,
 			Picture:  pictureURL(oidcClaims, c.PictureOrigins),

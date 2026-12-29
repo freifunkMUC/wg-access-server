@@ -71,6 +71,7 @@ auth:
     # the name tells the users of different providers apart, so the server refuses to start otherwise.
     # Do not rename it once people have signed in: the name is remembered with them, and a sign-in
     # through a provider of another name is refused (see "One identifier, one provider").
+    # Without a name the provider is called "OIDC" ("GitLab" for gitlab, the key under 'multiple').
     name: "My OIDC Backend"
     # Should point to the OIDC Issuer (excluding /.well-known/openid-configuration)
     issuer: "https://identity.example.com"
@@ -432,6 +433,12 @@ a warning in the log naming both providers.
 - **Renaming a provider** - the `name` of an `oidc`, `gitlab` or `github` backend - makes everybody
   who signed in through it somebody of another provider. Keep the name. Deleting a user in the web
   UI frees their identifier, along with their devices and their API tokens.
+- **A provider without a `name`** runs under a default: `OIDC` for `auth.oidc`, `GitLab` for
+  `auth.gitlab`, and the key for a provider under `auth.multiple`. Up to v1.6.0 `auth.oidc` and
+  every `gitlab` provider without a name stored their users with no provider at all, which this
+  check cannot tell from "unknown". Their users are recorded under the default at their next
+  sign-in, and their sessions and API tokens keep working as long as only one provider is without a
+  name. Write the default into the configuration as its `name`, so that it stays.
 
 ### How long access outlasts a removal
 
@@ -445,6 +452,7 @@ UI - the configuration or the identity provider:
 | Change | Web session | API token |
 | --- | --- | --- |
 | Removed from `simple.users`/`basic.users` | Refused at the next request after the server was restarted with the new configuration | Same |
+| Identity provider removed from the configuration, or renamed | Refused at the next request after the server was restarted with the new configuration; works again when the provider is put back | Same |
 | Admin rights taken away: `adminUsername` changed (Simple/Basic) | At the next request after the server was restarted with the new value | Same |
 | Demoted, removed from a group or `accessClaim` withdrawn at an OIDC provider, GitHub organization or team | Stays valid until `sessionStore.maxAge`, with the claims it had at sign-in (`accessClaim` is checked against those) | Stays valid until it expires, with the claims of the session that created it |
 

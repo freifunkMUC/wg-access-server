@@ -1,6 +1,8 @@
 package authconfig
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -53,5 +55,101 @@ func TestProviderNamesMustBeDistinct(t *testing.T) {
 	}
 	if err := fine.Validate(); err != nil {
 		t.Errorf("distinct names were refused: %v", err)
+	}
+}
+
+// An empty provider name is what a device from before devices named their
+// provider carries, and the sign-in check takes it to say nothing. A provider
+// left without a name must not hand that out for its users: anybody with the
+// same identifier at another provider would be taken for them.
+func TestEveryIdentityProviderHasAName(t *testing.T) {
+	// nothing listens there: the discovery fails at once and is not needed
+	gone := httptest.NewServer(nil)
+	gone.Close()
+
+	config := AuthConfig{
+		ProviderConfig: ProviderConfig{
+			OIDC:   &OIDCConfig{Issuer: gone.URL, RedirectURL: "https://vpn.example.com/callback"},
+			Gitlab: &GitlabConfig{BaseURL: gone.URL, RedirectURL: "https://vpn.example.com/callback/gitlab"},
+		},
+		Multiple: map[string]*ProviderConfig{
+			"code": {Gitlab: &GitlabConfig{BaseURL: gone.URL, RedirectURL: "https://vpn.example.com/callback/code"}},
+		},
+	}
+	if err := config.Validate(); err != nil {
+		t.Fatalf("Validate() = %v", err)
+	}
+
+	want := map[string]bool{DefaultOIDCName: true, DefaultGitlabName: true, "code": true}
+	got := map[string]bool{}
+	for _, provider := range config.Providers() {
+		got[provider.Name] = true
+	}
+	if len(got) != len(want) {
+		t.Fatalf("providers are named %v, want %v", got, want)
+	}
+	for name := range want {
+		if !got[name] {
+			t.Errorf("no provider is named %q: %v", name, got)
+		}
+		if !config.IdentityProviderNames()[name] {
+			t.Errorf("the configuration does not know the name %q", name)
+		}
+	}
+
+	// A default is a name like any other, and must not be shared either.
+	shared := AuthConfig{
+		ProviderConfig: ProviderConfig{Gitlab: &GitlabConfig{}},
+		Multiple:       map[string]*ProviderConfig{"other": {OIDC: &OIDCConfig{Name: DefaultGitlabName}}},
+	}
+	if err := shared.Validate(); err == nil || !strings.Contains(err.Error(), "share the name") {
+		t.Errorf("Validate() = %v, want an error about the shared name", err)
+	}
+}
+
+// What the configuration calls the provider is what its users carry.
+func TestAnOIDCProviderWithoutANameSignsInUnderTheDefault(t *testing.T) {
+	idp, provider, runtime, router := newOIDCFlowWith(t, func(config *OIDCConfig) { config.Name = "" })
+	state, nonce, cookies := doLogin(t, provider, runtime)
+	idp.tokenNonce = nonce
+
+	rec := doCallback(t, router, state, cookies)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("the sign-in answered %d: %s", rec.Code, rec.Body.String())
+	}
+
+	req := httptest.NewRequest("GET", "http://wg-access-server.test/", nil)
+	for _, cookie := range rec.Result().Cookies() {
+		req.AddCookie(cookie)
+	}
+	session, err := runtime.GetSession(req)
+	if err != nil || session.Identity == nil {
+		t.Fatalf("nobody is signed in: %v", err)
+	}
+	if session.Identity.Provider != DefaultOIDCName {
+		t.Errorf("the identity names the provider %q, want %q", session.Identity.Provider, DefaultOIDCName)
+	}
+}
+
+func TestFormerlyUnnamedProvider(t *testing.T) {
+	tests := map[string]struct {
+		config AuthConfig
+		want   string
+	}{
+		"none":                 {config: AuthConfig{ProviderConfig: ProviderConfig{OIDC: &OIDCConfig{Name: "Company"}}}},
+		"auth.oidc":            {config: AuthConfig{ProviderConfig: ProviderConfig{OIDC: &OIDCConfig{}}}, want: DefaultOIDCName},
+		"auth.gitlab":          {config: AuthConfig{ProviderConfig: ProviderConfig{Gitlab: &GitlabConfig{}}}, want: DefaultGitlabName},
+		"gitlab under a key":   {config: AuthConfig{Multiple: map[string]*ProviderConfig{"code": {Gitlab: &GitlabConfig{}}}}, want: "code"},
+		"oidc under a key":     {config: AuthConfig{Multiple: map[string]*ProviderConfig{"corp": {OIDC: &OIDCConfig{}}}}},
+		"two cannot be told":   {config: AuthConfig{ProviderConfig: ProviderConfig{OIDC: &OIDCConfig{}, Gitlab: &GitlabConfig{}}}},
+		"github has a default": {config: AuthConfig{ProviderConfig: ProviderConfig{Github: &GithubConfig{}}}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, ok := tt.config.FormerlyUnnamedProvider()
+			if got != tt.want || ok != (tt.want != "") {
+				t.Errorf("FormerlyUnnamedProvider() = %q, %v, want %q", got, ok, tt.want)
+			}
+		})
 	}
 }
