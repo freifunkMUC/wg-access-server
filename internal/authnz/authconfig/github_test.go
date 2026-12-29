@@ -38,6 +38,8 @@ type fakeGithub struct {
 	failMemberships bool
 	// verifier is the code_verifier the last token request carried
 	verifier string
+	// forbidden are the organizations that answer 403 for their memberships
+	forbidden map[string]bool
 }
 
 const fakeGithubToken = "gho_test"
@@ -80,6 +82,10 @@ func newFakeGithub(t *testing.T) *fakeGithub {
 	api("/user/memberships/orgs/{org}", func(w http.ResponseWriter, r *http.Request) any {
 		if gh.failMemberships {
 			http.Error(w, "boom", http.StatusInternalServerError)
+			return nil
+		}
+		if gh.forbidden[strings.ToLower(r.PathValue("org"))] {
+			http.Error(w, "organization has enabled OAuth App access restrictions", http.StatusForbidden)
 			return nil
 		}
 		// like GitHub, case insensitive
@@ -407,4 +413,31 @@ func TestGithubSignInUsesPKCE(t *testing.T) {
 	// a fresh one for every sign-in
 	again, _ := loginLocation(t, provider, runtime)
 	assert.NotEqual(t, challenge, again.Get("code_challenge"))
+}
+
+// An organization that does not let the app ask about its members answers
+// 403. That says nothing about the other organizations in the list - and
+// nothing in favour of the person either.
+func TestGithubAnOrganizationThatRefusesTheAppDoesNotEndTheCheck(t *testing.T) {
+	gh := newFakeGithub(t)
+	gh.forbidden = map[string]bool{"locked-org": true}
+	gh.orgs["my-org"] = "active"
+	config := gh.config()
+	config.Organizations = []string{"locked-org", "my-org"}
+
+	rec, identity := signIn(t, config)
+	require.Equal(t, http.StatusSeeOther, rec.Code, "body: %s", rec.Body.String())
+	require.NotNil(t, identity)
+
+	// a member of none that answers: still refused, and as a failure
+	delete(gh.orgs, "my-org")
+	rec, identity = signIn(t, config)
+	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Nil(t, identity)
+
+	// and the one that refuses the app alone lets nobody in
+	config.Organizations = []string{"locked-org"}
+	rec, identity = signIn(t, config)
+	assert.Equal(t, http.StatusBadGateway, rec.Code)
+	assert.Nil(t, identity)
 }
