@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -167,9 +168,14 @@ type DNSProxy struct {
 	tcpRetries chan struct{}
 
 	// failedAt remembers when an upstream last failed, so the next queries
-	// skip it instead of waiting for its timeout again.
-	mu       sync.Mutex
-	failedAt map[string]time.Time
+	// skip it instead of waiting for its timeout again. answeredAt is when
+	// it last gave an answer, to a query or to a probe.
+	mu         sync.Mutex
+	failedAt   map[string]time.Time
+	answeredAt map[string]time.Time
+	// probeMu lets one probe run at a time: the queries that time out
+	// together wait for its result instead of each sending their own.
+	probeMu sync.Mutex
 }
 
 // ServeDNS is called by the mux from the listening servers.
@@ -278,11 +284,7 @@ func (d *DNSProxy) lookup(m *dns.Msg, source netip.Addr) (*dns.Msg, error) {
 				return nil, err
 			}
 			logrus.Warnf("DNS lookup failed for upstream %s: %v", upstream, err)
-			// an answer to something else says nothing about the upstream's
-			// health - whoever sent it may not even be the upstream
-			if !errors.Is(err, errWrongAnswer) {
-				d.markFailed(upstream)
-			}
+			d.judgeUpstream(upstream, err)
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -385,6 +387,55 @@ func (d *DNSProxy) orderedUpstreams() []string {
 	return append(healthy, cooling...)
 }
 
+// probeTimeout is how long an upstream has to answer the probe that decides
+// whether it is passed over. A var so tests can shorten it.
+var probeTimeout = 2 * time.Second
+
+// judgeUpstream decides whether a failed exchange counts against the
+// upstream for everybody. One query failing does not: the names are chosen
+// by the clients, and a name can be slow to resolve or come with a record
+// that cannot be parsed while the resolver is perfectly well. Passing it
+// over for that would let one client move all the others to the next
+// upstream, which may answer differently.
+//
+// Only an upstream that cannot be reached is passed over: one that refuses
+// the connection, or one that, after a network error, does not answer a
+// query of the proxy's own either.
+func (d *DNSProxy) judgeUpstream(upstream string, err error) {
+	var netErr net.Error
+	if !errors.As(err, &netErr) {
+		// it answered: with something unusable, but it is there
+		return
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		d.markFailed(upstream)
+		return
+	}
+
+	d.probeMu.Lock()
+	defer d.probeMu.Unlock()
+	d.mu.Lock()
+	failed, cooling := d.failedAt[upstream]
+	answered := d.answeredAt[upstream]
+	d.mu.Unlock()
+	// settled while waiting for the probe before this one, or just now by
+	// an answer to somebody else
+	if (cooling && time.Since(failed) < upstreamCooldown) || time.Since(answered) < probeTimeout {
+		return
+	}
+
+	// The root's name servers: every resolver has them at hand, and any
+	// response will do - a refusal comes from a resolver that is there.
+	probe := new(dns.Msg)
+	probe.SetQuestion(".", dns.TypeNS)
+	client := &dns.Client{Timeout: min(probeTimeout, d.udpClient.Timeout)}
+	if _, _, err := client.Exchange(probe, upstreamAddr(upstream)); err != nil && errors.As(err, &netErr) {
+		d.markFailed(upstream)
+		return
+	}
+	d.markHealthy(upstream)
+}
+
 func (d *DNSProxy) markFailed(upstream string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -398,6 +449,10 @@ func (d *DNSProxy) markHealthy(upstream string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.failedAt, upstream)
+	if d.answeredAt == nil {
+		d.answeredAt = map[string]time.Time{}
+	}
+	d.answeredAt[upstream] = time.Now()
 }
 
 // cacheResponse stores a response using the minimum TTL across all of its
