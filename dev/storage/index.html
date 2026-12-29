@@ -1054,8 +1054,8 @@ upgrade rebuilds the <code>devices</code> table once. The data is carried over, 
 leave the table alone. The PostgreSQL schema is unchanged; for MySQL see below.</p>
 </div>
 <h3 id="postgresql">PostgreSQL<a class="headerlink" href="#postgresql" title="Permanent link"> ¶</a></h3>
-<p>This backend requires an external PostgreSQL database. CI tests against PostgreSQL 13, 17 and 18;
-other versions are not part of that test matrix.</p>
+<p>This backend requires an external PostgreSQL database. CI tests against PostgreSQL 15, 17, 18
+and 19. Versions older than 15 are no longer tested, as PostgreSQL itself no longer supports them.</p>
 <p>PostgreSQL supports deployments with multiple wg-access-server replicas and is the recommended
 backend for that setup. MySQL also supports multiple replicas.
 If you have pgbouncer running in front of PostgreSQL, make sure it is running in "Session pooling" mode,
@@ -1086,9 +1086,10 @@ read-only user for reports, is enough for that to matter.</p>
 handed. The reads are coalesced - one runs at a time and one more is remembered - so importing many
 devices at once does not read them once per device.</p>
 <h3 id="mysql">MySQL<a class="headerlink" href="#mysql" title="Permanent link"> ¶</a></h3>
-<p>This backend requires an external MySQL database to be deployed. Every release is tested against
-MySQL 8.0 and 9, and against MariaDB 11.4 - other flavours are expected to work, as wg-access-server
-talks to all of them through <a href="https://github.com/go-sql-driver/mysql">this golang driver</a>.</p>
+<p>This backend requires an external MySQL database to be deployed. CI tests against MySQL 8.4 LTS,
+9.7 LTS and 26.10, and against MariaDB 11.4 LTS. MySQL 8.0 is no longer tested, as MySQL itself no
+longer supports it. Other flavours are expected to work, as wg-access-server talks to all of them
+through <a href="https://github.com/go-sql-driver/mysql">this golang driver</a>.</p>
 <p>Example connection string:</p>
 <ul>
 <li><code>mysql://user:password@localhost:3306/database?tls=false</code></li>
