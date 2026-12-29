@@ -147,6 +147,10 @@ func (d *DeviceManager) checkRoutes(routes []netip.Prefix, device *storage.Devic
 	}
 
 	for _, route := range routes {
+		// A family without a VPN network has no firewall rules either.
+		if !d.familyEnabled(route) {
+			return invalid("'%s' is of an address family this server has no VPN network in.", route)
+		}
 		for _, prefix := range vpn {
 			if prefix.Overlaps(route) {
 				return invalid("'%s' overlaps the VPN network '%s', which the server hands out itself.", route, prefix)

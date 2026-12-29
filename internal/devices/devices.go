@@ -462,10 +462,10 @@ func (d *DeviceManager) sync() error {
 		if !allowed[device.PublicKey] {
 			continue
 		}
-		if peer, ok := configured[device.PublicKey]; ok && peerMatches(peer, device) {
+		if peer, ok := configured[device.PublicKey]; ok && peerMatches(peer, device, d.allowedIPs(device)) {
 			continue
 		}
-		if err := d.wg.AddPeer(device.PublicKey, device.PresharedKey, device.AllowedIPs()); err != nil {
+		if err := d.wg.AddPeer(device.PublicKey, device.PresharedKey, d.allowedIPs(device)); err != nil {
 			logrus.Warn(fmt.Errorf("failed to add device during sync: %s: %w", device.Name, err))
 		}
 	}
@@ -484,7 +484,35 @@ func (d *DeviceManager) applyPeer(device *storage.Device) error {
 		}
 		return nil
 	}
-	return d.wg.AddPeer(device.PublicKey, device.PresharedKey, device.AllowedIPs())
+	return d.wg.AddPeer(device.PublicKey, device.PresharedKey, d.allowedIPs(device))
+}
+
+// allowedIPs are the networks the peer of a device gets: what is stored for
+// it, without the address family this server has no VPN network in. A family
+// that was turned off has no firewall rules, so an address or route kept
+// from before must not be let in through the tunnel.
+func (d *DeviceManager) allowedIPs(device *storage.Device) []string {
+	stored := device.AllowedIPs()
+	if (d.cidr == "") == (d.cidrv6 == "") {
+		return stored
+	}
+	allowed := make([]string, 0, len(stored))
+	for _, network := range stored {
+		if prefix, err := netip.ParsePrefix(network); err == nil && !d.familyEnabled(prefix) {
+			continue
+		}
+		allowed = append(allowed, network)
+	}
+	return allowed
+}
+
+// familyEnabled reports whether the server has a VPN network in the address
+// family of prefix.
+func (d *DeviceManager) familyEnabled(prefix netip.Prefix) bool {
+	if prefix.Addr().Is4() {
+		return d.cidr != ""
+	}
+	return d.cidrv6 != ""
 }
 
 // peerMatches reports whether the interface carries the device as it is
@@ -492,12 +520,11 @@ func (d *DeviceManager) applyPeer(device *storage.Device) error {
 // and the same pre-shared key. Anything else - a renamed key, an address that
 // moved, a route that was added, a device that is not there at all - means the
 // peer has to be configured again.
-func peerMatches(peer wgtypes.Peer, device *storage.Device) bool {
+func peerMatches(peer wgtypes.Peer, device *storage.Device, stored []string) bool {
 	if peer.PresharedKey.String() != presharedKeyOf(device) {
 		return false
 	}
 
-	stored := device.AllowedIPs()
 	if len(peer.AllowedIPs) != len(stored) {
 		return false
 	}
