@@ -23,7 +23,7 @@
     "@mui/material": "^9.5.0",
     "@noble/curves": "^2.5.2",
     "date-fns": "^4.4.0",
-    "mobx": "^7.1.8",
+    "mobx": "^7.1.11",
     "mobx-react": "^10.0.4",
     "qrcode": "^1.5.4",
     "react": "19.3.1",
