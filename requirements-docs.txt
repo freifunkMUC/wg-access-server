@@ -3,6 +3,6 @@ zensical~=0.1.8
 # Dependabot does not update it. Tag 2.2.0+zensical-0.1.2.
 mike @ git+https://github.com/squidfunk/mike.git@c6935e99fd13a3a4e752393febf08f69940e337c
 pygments~=2.21.0
-pymdown-extensions~=13.1
+pymdown-extensions~=14.1
 # only for `deploy.sh migrate`, which builds release tags that still use it
 markdown-include~=0.8.1
